@@ -8,6 +8,8 @@
 //!     to the chat's context (nothing for chats that haven't joined).
 //!   - `Stop` with `asyncRewake`: `starling hook --wait` listens in the background while the
 //!     chat is idle and wakes it when a message arrives.
+//!   - `SessionStart` also starts that listener: the Claude app restarts idle chats' processes,
+//!     and a restarted chat has finished no turn yet, so without it nothing would wake it.
 
 use std::path::{Path, PathBuf};
 
@@ -120,7 +122,9 @@ pub fn install_hooks(exe: &Path, home: Option<&Path>) -> Result<PathBuf> {
     if !hooks.is_object() {
         *hooks = json!({});
     }
-    for (event, handler) in [("UserPromptSubmit", &deliver), ("SessionStart", &deliver), ("Stop", &listen)] {
+    for (event, handler) in
+        [("UserPromptSubmit", &deliver), ("SessionStart", &deliver), ("SessionStart", &listen), ("Stop", &listen)]
+    {
         let list = hooks.as_object_mut().unwrap().entry(event).or_insert_with(|| json!([]));
         if !list.is_array() {
             *list = json!([]);
@@ -140,7 +144,13 @@ pub fn remove_hooks() -> Result<()> {
 pub fn hooks_installed() -> bool {
     let Ok((_, v)) = read_settings() else { return false };
     let Some(hooks) = v.get("hooks").and_then(|h| h.as_object()) else { return false };
-    ["UserPromptSubmit", "Stop"].iter().all(|ev| {
+    // SessionStart must have the listener too (installs before it was added need updating).
+    let listens = |ev: &str| {
+        hooks.get(ev).and_then(|g| g.as_array()).is_some_and(|gs| {
+            gs.iter().any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| is_ours(h) && h["asyncRewake"] == true)))
+        })
+    };
+    listens("SessionStart") && ["UserPromptSubmit", "Stop"].iter().all(|ev| {
         hooks
             .get(*ev)
             .and_then(|g| g.as_array())

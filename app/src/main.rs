@@ -400,6 +400,11 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
         return 0;
     }
     // Idle listener: wait for a message, then wake the chat (exit 2, message on stderr).
+    // Not for one-shot headless runs (`claude -p`, e.g. auto-wake): Claude Code waits for
+    // background hooks before it exits, so listening there would keep it alive for a day.
+    if mcp::claude_is_one_shot() {
+        return 0;
+    }
     let listener = paths::new_token();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(23 * 3600);
     while std::time::Instant::now() < deadline {
@@ -506,7 +511,11 @@ async fn setup(
     // 3. You
     if let Some(h) = human.as_deref().map(|h| h.trim().to_lowercase()).filter(|h| !h.is_empty()) {
         let known = c.call("human_ls", json!({})).await?;
-        let exists = known.as_array().is_some_and(|a| a.iter().any(|x| x["name"].as_str() == Some(h.as_str())));
+        // human_ls returns names (or objects with a name, in other versions).
+        let exists = known
+            .as_array()
+            .or_else(|| known["humans"].as_array())
+            .is_some_and(|a| a.iter().any(|x| x.as_str().or_else(|| x["name"].as_str()) == Some(h.as_str())));
         if !exists && h != proto::DEFAULT_HUMAN {
             c.call("human_add", json!({"name": h})).await?;
             println!("  [ok] added you as '{h}' (get your token any time with `starling human token {h}`)");
@@ -529,15 +538,21 @@ async fn setup(
             Err(e) => println!("  [!!] Claude Code not connected: {e:#}"),
         }
     }
-    // 5. Phone relay
-    let phone = if let Some(url) = relay {
-        let cur = c.call("relay_status", json!({})).await?;
-        let r = if cur["url"].as_str().is_some() { cur } else { c.call("relay_set", json!({"url": url})).await? };
+    // 5. Phone relay: keep the mesh's relay if it has one; otherwise use --relay / STARLING_RELAY.
+    let cur = c.call("relay_status", json!({})).await?;
+    let phone = if cur["url"].as_str().is_some() {
+        let link = cur["phone_link"].as_str().unwrap_or("").to_string();
+        println!("  [ok] phones can reach this mesh at {link}");
+        Some(link)
+    } else if let Some(url) = relay {
+        let r = c.call("relay_set", json!({"url": url})).await?;
         let link = r["phone_link"].as_str().unwrap_or("").to_string();
         println!("  [ok] phones can reach this mesh at {link}");
         Some(link)
     } else {
-        println!("  [--] no phone relay (--no-relay)");
+        println!(
+            "  [--] no phone relay yet. Laptops that join a mesh get its relay automatically; for a new mesh, set one with `starling relay https://<your-relay>.pages.dev` (see relay/README.md)"
+        );
         None
     };
     let _ = phone;

@@ -91,6 +91,28 @@ fn instructions(agent: Option<String>, fixed: bool) -> String {
 /// (parent first, up to and including the first one named "claude"). The MCP server and
 /// the hooks of one chat share that Claude Code process, which ties them together. Empty
 /// if no Claude Code process is found, so unrelated processes are never linked.
+/// Is the Claude Code process running this hook a one-shot headless run (`claude -p`)?
+/// Interactive chats (terminal, Claude app, VS Code) never pass -p; the apps keep a
+/// long-lived process with `--input-format stream-json` instead.
+pub fn claude_is_one_shot() -> bool {
+    #[cfg(unix)]
+    {
+        let Some(&pid) = claude_ancestors().last() else { return false };
+        let Ok(out) = std::process::Command::new("ps").args(["-o", "args=", "-p", &pid.to_string()]).output() else {
+            return false;
+        };
+        let args = String::from_utf8_lossy(&out.stdout);
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let print = words.iter().any(|w| *w == "-p" || *w == "--print");
+        let streaming = words.iter().any(|w| w.starts_with("--input-format"));
+        print && !streaming
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 pub fn claude_ancestors() -> Vec<u32> {
     #[cfg(unix)]
     {
