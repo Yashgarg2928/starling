@@ -390,6 +390,17 @@ async function notifSheet(){
     ${sw('pfHide', p.hide_text, 'Hide message text', 'Show only who it is from.')}
     <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="pushtest">Send a test</button><button class="link" data-act="close">Close</button></div></div>`);
 }
+// The Home Screen icon's badge (iOS 16.4+ Home Screen app, Chrome, Edge). Feature-detected.
+let lastBadge = -1;
+function setBadge(n){
+  if (n === lastBadge || !('setAppBadge' in navigator)) return;
+  lastBadge = n;
+  (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(()=>{});
+}
+function rebadge(){ lastBadge = -1; if (S) setBadge(mine().length); refresh(); }
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) rebadge(); });
+window.addEventListener('focus', rebadge);
+
 function renderNudge(){
   const el = $('ibNudge'); if (!el) return;
   const st = pushState(), show = (isIOS || BASE) && !localStorage.getItem('starling_nudge') && (st==='off' || (st==='home' && isIOS));
@@ -442,6 +453,7 @@ let mounted = null, paneMounted = null, paneAddr = null;
 function render(){
   if (!S) return;
   const n = mine().length, me = meName();
+  setBadge(n);
   $('meBtn').innerHTML = avatar(me) + esc(title(me));
   renderNudge();
   document.title = (n?`(${n}) `:'') + 'Starling - ' + title(me);

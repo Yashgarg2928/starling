@@ -947,8 +947,12 @@ impl Daemon {
         }
         let (sender, _) = split_addr(&env.from);
         let human_sender = self.is_human(sender);
+        // The Home Screen icon's badge: what this person has unread (the console's Inbox count:
+        // messages to them by name, plus messages to anyone, `me`).
+        let unread = self.store.human_unread(human).unwrap_or(0)
+            + if human != DEFAULT_HUMAN { self.store.human_unread(DEFAULT_HUMAN).unwrap_or(0) } else { 0 };
         let payload = match test {
-            Some(t) => json!({"title": "Starling", "body": t, "url": "#/inbox", "tag": "test"}),
+            Some(t) => json!({"title": "Starling", "body": t, "url": "#/inbox", "tag": "test", "badge": unread}),
             None => {
                 let mut body: String = env.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
                 if env.body.chars().count() > 100 {
@@ -963,7 +967,7 @@ impl Daemon {
                 }
                 let title = if human_sender { capitalize(sender) } else { sender.to_string() };
                 let url = if human_sender { "#/inbox".to_string() } else { format!("#/a/{}", url_encode(&env.from)) };
-                json!({"title": title, "body": body, "url": url, "tag": env.id})
+                json!({"title": title, "body": body, "url": url, "tag": env.id, "badge": unread})
             }
         };
         let keys = self.store.vapid_keys()?;

@@ -7,13 +7,16 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Starling', {
+  const badge = typeof d.badge === 'number' && self.navigator.setAppBadge
+    ? (d.badge > 0 ? self.navigator.setAppBadge(d.badge) : self.navigator.clearAppBadge()).catch(() => {})
+    : Promise.resolve();
+  e.waitUntil(Promise.all([badge, self.registration.showNotification(d.title || 'Starling', {
     body: d.body || '',
     tag: d.tag || undefined,
     icon: 'icon.png',
     badge: 'icon.png',
     data: { url: d.url || '#/inbox' },
-  }));
+  })]));
 });
 
 self.addEventListener('notificationclick', e => {
