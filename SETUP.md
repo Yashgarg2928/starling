@@ -183,6 +183,10 @@ The older ntfy option (`starling config ntfy_url ...`) still works, and the two 
 Only shown when you opened the console from the laptop itself (`starling open` or `starling setup`), or signed in with the laptop's owner token. People who signed in with a link see everything else, but can't change the laptop's setup.
 
 - **Claude Code:** connected or not, with a button to connect or disconnect. Also shows the sentence to type in a chat.
+- **Teamwork: Trust teammates' agents** (off by default; same as `starling trust on` / `starling trust off`). Each laptop's owner sets it for their own laptop. When it's on:
+  - chats on this laptop act on requests from other agents and people on the mesh like requests from a colleague, without stopping to ask you whether they may talk to them or reply. They still check with you before anything destructive or hard to undo, spending money, sending outside the team, or sharing secrets;
+  - Claude Code stops asking for permission each time a chat uses a Starling tool (it adds `mcp__starling` to `permissions.allow` in `~/.claude/settings.json`; turning it off removes just that line).
+  Open chats pick up the new behaviour with their next message; Claude Code's permission change applies to chats started afterwards. For seamless work across laptops, turn it on on every laptop.
 - **Phone:** whether the phone relay is on and connected, and your team's phone link.
 - **Agents on this laptop:** each agent's folder and whether its chat is open. Tap one to:
   - edit what it works on;

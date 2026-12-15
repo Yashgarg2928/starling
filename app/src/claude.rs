@@ -111,6 +111,29 @@ fn strip_hooks(v: &mut Value) {
     }
 }
 
+/// Allow (or stop allowing) every Starling tool in Claude Code's user settings, so chats
+/// don't stop to ask before messaging teammates (`starling trust on|off`).
+pub fn allow_starling_tools(on: bool) -> Result<()> {
+    const RULE: &str = "mcp__starling";
+    let (p, mut v) = read_settings()?;
+    let obj = v.as_object_mut().ok_or_else(|| anyhow::anyhow!("settings.json is not an object"))?;
+    let perms = obj.entry("permissions").or_insert_with(|| json!({}));
+    if !perms.is_object() {
+        *perms = json!({});
+    }
+    let allow = perms.as_object_mut().unwrap().entry("allow").or_insert_with(|| json!([]));
+    if !allow.is_array() {
+        *allow = json!([]);
+    }
+    let list = allow.as_array_mut().unwrap();
+    let has = list.iter().any(|x| x.as_str() == Some(RULE));
+    if on == has {
+        return Ok(());
+    }
+    if on { list.push(json!(RULE)) } else { list.retain(|x| x.as_str() != Some(RULE)) }
+    write_settings(&p, &v)
+}
+
 pub fn install_hooks(exe: &Path, home: Option<&Path>) -> Result<PathBuf> {
     let (p, mut v) = read_settings()?;
     strip_hooks(&mut v);

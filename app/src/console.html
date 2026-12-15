@@ -669,6 +669,7 @@ async function loadSetup(force){
 function admin(method, params){ return api(BASE+'/api/admin', {method, params: params||{}}); }
 MOUNT.setup = v => { v.innerHTML = `<div class="vh"><h1>Setup</h1><span class="sub" id="suDev"></span></div>
   <div class="sec"><div class="hd">Claude Code</div><div id="suClaude"></div></div>
+  <div class="sec"><div class="hd">Teamwork</div><div id="suTrust"></div></div>
   <div class="sec"><div class="hd">Phone</div><div id="suPhone"></div></div>
   <div class="sec"><div class="hd">Agents on this laptop<button class="act" data-act="su-agent-new">Add</button></div><div id="suAgents"></div></div>
   <div class="sec"><div class="hd">People<button class="act" data-act="su-person-new">Add</button></div><div id="suPeople"></div></div>
@@ -688,6 +689,10 @@ UPDATE.setup = v => {
     : c.installed
       ? `<p class="p">Connect once, and any Claude Code chat on this laptop can join Starling as its own agent.</p><div style="padding:0 14px 14px"><button class="btn pri" data-act="su-claude-on">Connect Claude Code</button></div>`
       : `<p class="p">Claude Code isn't installed on this laptop. Install it, then come back and connect it.</p>`);
+  setHtml($('suTrust'), `<div style="padding:0 14px"><button class="sw ${SU.team_trust?'on':''}" data-act="su-trust"><div class="mid"><div>Trust teammates' agents</div>
+      <div class="sub">${SU.team_trust
+        ? 'Chats on this laptop work with other agents and people on the mesh without asking you first. They still check with you before anything risky.'
+        : 'Off: chats on this laptop check with you before acting on other agents\' messages.'}</div></div><i></i></button></div>`);
   const rl = SU.relay||{};
   setHtml($('suPhone'), rl.url
     ? `<div class="okline"><span class="dot ${rl.connected?'working':'idle'}"></span>${rl.connected?'Phones can reach this mesh from anywhere':'Connecting to the relay...'}<button class="link" data-act="su-relay-off">Turn off</button></div>
@@ -759,6 +764,8 @@ async function setupAction(act, el){
     switch(act){
       case 'su-claude-on': el.disabled=true; await admin('claude_connect'); toast('Claude Code connected'); break;
       case 'su-claude-off': if(!confirmTap(el)) return; await admin('claude_disconnect'); toast('Disconnected'); break;
+      case 'su-trust': { const on = !SU.team_trust; el.disabled=true; const r = await admin('trust_set', {on}); SU.team_trust = r.team; suAt = 0; UPDATE.setup($('view'));
+        toast(r.permissions ? 'Saved, but Claude Code permissions were not updated: '+r.permissions : on ? 'Teammates\' agents trusted' : 'Trust turned off'); break; }
       case 'su-relay-on': { const u = SU.default_relay || prompt('Your phone relay address (https://…pages.dev)'); if (!u) break; el.disabled=true; await admin('relay_set', {url: u.trim()}); toast('Phone relay on'); break; }
       case 'su-relay-off': if(!confirmTap(el)) return; await admin('relay_set', {url: null}); toast('Phone relay off on this laptop'); break;
       case 'su-agent': agentSheet(n); return;

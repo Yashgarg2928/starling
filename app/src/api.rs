@@ -193,7 +193,7 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             "human": if is_human { Some(&who) } else { None },
             "owner": matches!(caller, Caller::Owner),
             "paused": d.paused.load(std::sync::atomic::Ordering::SeqCst),
-            "notice": AGENT_NOTICE,
+            "notice": crate::proto::notice(d.team_trust()),
         }),
         "list_agents" => {
             let local: Vec<Value> = d
@@ -267,7 +267,7 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 d.store.mark_read(&ids)?;
             }
             let left = if is_human { d.store.human_unread(&who)? } else { d.store.unread_count(&my_addr)? };
-            json!({"messages": msgs, "unread_left": left})
+            json!({"messages": msgs, "unread_left": left, "notice": crate::proto::notice(d.team_trust())})
         }
         "wait" => {
             let timeout = p.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(300).min(3600);
@@ -292,7 +292,17 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let ids: Vec<String> = msgs.iter().map(|m| m.env.id.clone()).collect();
             if is_human { d.human_read(&ids).await? } else { d.store.mark_read(&ids)? }
             let superseded = guard.is_some_and(|(a, l)| !d.listener_is(a, l));
-            json!({"messages": msgs, "timed_out": msgs.is_empty(), "superseded": superseded})
+            json!({"messages": msgs, "timed_out": msgs.is_empty(), "superseded": superseded, "notice": crate::proto::notice(d.team_trust())})
+        }
+        // Does this laptop trust teammates' agents? (Any caller: agents' tools read it.)
+        "trust_get" => json!({"team": d.team_trust()}),
+        "trust_set" => {
+            owner_only(caller)?;
+            let on = p.get("on").and_then(|v| v.as_bool()).ok_or_else(|| anyhow!("missing on"))?;
+            if on { d.store.set("agent_trust", "team")? } else { d.store.del("agent_trust")? }
+            // Claude Code's own prompts: let every chat use the Starling tools without asking.
+            let perm = tokio::task::spawn_blocking(move || crate::claude::allow_starling_tools(on)).await?;
+            json!({"team": on, "permissions": perm.err().map(|e| format!("{e:#}"))})
         }
         "listen_reset" => {
             let Caller::Agent(a) = caller else { bail!("agents only") };

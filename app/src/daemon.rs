@@ -375,6 +375,11 @@ impl Daemon {
     }
 
     /// Is a Claude Code session currently attached to this agent?
+/// Does this laptop trust teammates' agents (`starling trust on`)?
+    pub fn team_trust(&self) -> bool {
+        self.store.get("agent_trust").ok().flatten().as_deref() == Some("team")
+    }
+
     pub fn session_open(&self, agent: &str) -> bool {
         self.online.lock().unwrap().get(agent).map(|t| t.elapsed() < Duration::from_secs(90)).unwrap_or(false)
     }
@@ -783,7 +788,7 @@ impl Daemon {
 
         let mut prompt = format!(
             "You are the agent \"{}\" on device \"{}\" in the user's Starling mesh. You were started automatically because messages arrived.\n{}\n\n",
-            a.name, self.name, AGENT_NOTICE
+            a.name, self.name, crate::proto::notice(self.team_trust())
         );
         for m in &msgs {
             prompt.push_str(&format_for_agent(&m.env));

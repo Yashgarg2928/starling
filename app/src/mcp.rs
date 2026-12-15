@@ -25,6 +25,10 @@ pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
         try_attach(&paths, &me).await;
     }
     heartbeat_loop(paths.clone(), me.clone(), fixed);
+    let team = match Client::owner(&paths).await {
+        Ok(mut c) => c.call("trust_get", json!({})).await.ok().and_then(|v| v["team"].as_bool()).unwrap_or(false),
+        Err(_) => false,
+    };
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
     while let Some(line) = stdin.next_line().await? {
@@ -39,7 +43,7 @@ pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
                 "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "starling", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": instructions(me.lock().unwrap().clone(), fixed),
+                "instructions": instructions(me.lock().unwrap().clone(), fixed, team),
             }))),
             "ping" => Some(Ok(json!({}))),
             "tools/list" => Some(Ok(json!({"tools": tools()}))),
@@ -68,7 +72,7 @@ pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn instructions(agent: Option<String>, fixed: bool) -> String {
+fn instructions(agent: Option<String>, fixed: bool, team: bool) -> String {
     let who = match (&agent, fixed) {
         (Some(a), _) => format!("This chat is the agent '{a}' in the user's Starling mesh."),
         (None, _) => "This chat is not on the user's Starling mesh yet. When the user asks you to join or connect to Starling \
@@ -83,7 +87,7 @@ fn instructions(agent: Option<String>, fixed: bool) -> String {
          `me` reaches whichever human is around), inbox to read messages, wait_for_message to listen. New messages also \
          appear in this chat automatically. When you start or finish a piece of work, call set_activity with one short line \
          so the humans can see what you are doing. {}",
-        crate::proto::AGENT_NOTICE
+        crate::proto::notice(team)
     )
 }
 

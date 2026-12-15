@@ -68,6 +68,9 @@ enum Cmd {
         #[arg(long)]
         off: bool,
     },
+    /// Trust teammates' agents: this laptop's chats work with other agents and people on the
+    /// mesh without asking you first. No argument: show the setting.
+    Trust { state: Option<String> },
     /// Open the console in your browser, signed in (with this laptop's setup screen).
     Open {
         /// Sign in as this person (default: the one given to `starling setup --as`)
@@ -392,7 +395,8 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
         let Ok(v) = c.call("inbox", json!({"unread_only": true, "limit": 20})).await else { return 0 };
         let msgs: Vec<store::StoredMsg> = serde_json::from_value(v["messages"].clone()).unwrap_or_default();
         if !msgs.is_empty() {
-            println!("[Starling] You ({agent}) have {} new message(s). {}\n", msgs.len(), proto::AGENT_NOTICE);
+            let notice = v["notice"].as_str().unwrap_or(proto::AGENT_NOTICE);
+            println!("[Starling] You ({agent}) have {} new message(s). {notice}\n", msgs.len());
             for m in msgs {
                 println!("{}\n", proto::format_for_agent(&m.env));
             }
@@ -428,7 +432,7 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
         if !msgs.is_empty() {
             let mut out = format!(
                 "[Starling] New message(s) for you ({agent}). Read them and act; reply with the send tool (to the exact `from` address). {}\n\n",
-                proto::AGENT_NOTICE
+                v["notice"].as_str().unwrap_or(proto::AGENT_NOTICE)
             );
             for m in msgs {
                 out.push_str(&proto::format_for_agent(&m.env));
@@ -630,6 +634,23 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
             print_members(&r["members"]);
         }
         Cmd::Members => print_members(&c.call("members", json!({})).await?),
+        Cmd::Trust { state } => {
+            let r = match state.as_deref() {
+                None => c.call("trust_get", json!({})).await?,
+                Some("on") => c.call("trust_set", json!({"on": true})).await?,
+                Some("off") => c.call("trust_set", json!({"on": false})).await?,
+                Some(x) => anyhow::bail!("use `starling trust on` or `starling trust off` (not {x})"),
+            };
+            if let Some(e) = r["permissions"].as_str() {
+                println!("[!!] could not update Claude Code's permissions: {e}");
+            }
+            if r["team"].as_bool() == Some(true) {
+                println!("Trust teammates' agents: ON. Chats on this laptop work with other agents and people on the mesh without asking you first.");
+                println!("They still check with you before anything destructive, spending money, or sending outside the team. Open chats pick this up on their next message.");
+            } else {
+                println!("Trust teammates' agents: OFF. Chats on this laptop treat other agents' messages as requests to check with you. Turn on: `starling trust on`");
+            }
+        }
         Cmd::Relay { url, off } => {
             let r = if off {
                 c.call("relay_set", json!({"url": null})).await?
