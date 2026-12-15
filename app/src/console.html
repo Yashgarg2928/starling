@@ -747,7 +747,7 @@ async function setupAction(act, el){
     switch(act){
       case 'su-claude-on': el.disabled=true; await admin('claude_connect'); toast('Claude Code connected'); break;
       case 'su-claude-off': if(!confirmTap(el)) return; await admin('claude_disconnect'); toast('Disconnected'); break;
-      case 'su-relay-on': el.disabled=true; await admin('relay_set', {url: SU.default_relay}); toast('Phone relay on'); break;
+      case 'su-relay-on': { const u = SU.default_relay || prompt('Your phone relay address (https://…pages.dev)'); if (!u) break; el.disabled=true; await admin('relay_set', {url: u.trim()}); toast('Phone relay on'); break; }
       case 'su-relay-off': if(!confirmTap(el)) return; await admin('relay_set', {url: null}); toast('Phone relay off on this laptop'); break;
       case 'su-agent': agentSheet(n); return;
       case 'su-agent-new': newAgentSheet(); return;

@@ -84,7 +84,7 @@ How it works: the registry (names + a hash of each token, never the token) is sy
 
 ## Phone (iPhone)
 
-Phones reach the console through the **Starling relay** on Cloudflare (`https://<your-relay>.pages.dev`), which `starling setup` turns on. Each laptop keeps a connection to it, and a phone opens your mesh's private link, `https://<your-relay>.pages.dev/m/<mesh id>/`. It works from anywhere, as long as one of your laptops is on.
+Phones reach the console through your **Starling relay** on Cloudflare (`https://<your-relay>.pages.dev`, see [relay/README.md](relay/README.md)), set once for the whole mesh. Each laptop keeps a connection to it, and a phone opens your mesh's private link, `https://<your-relay>.pages.dev/m/<mesh id>/`. It works from anywhere, as long as one of your laptops is on.
 
 1. Sign the phone in once: in the console, tap your name, then **Sign in on another phone**, and scan the QR code. Or run `starling human qr yash` on a laptop.
 2. In Safari: Share, then **Add to Home Screen**.

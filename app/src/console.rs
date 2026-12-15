@@ -452,7 +452,7 @@ async fn admin(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
                 "laptop_human": d.store.get("laptop_human").map_err(err)?,
                 "claude": {"installed": st.claude.is_some(), "mcp": st.mcp, "hooks": st.hooks},
                 "relay": run("relay_status", json!({})).await?,
-                "default_relay": crate::proto::DEFAULT_RELAY,
+                "default_relay": crate::proto::default_relay(),
             })
         }
         "agent_add" => run("agent_add", p.clone()).await?,

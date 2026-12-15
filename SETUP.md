@@ -58,7 +58,7 @@ Use your own name after `--as` (for example `yash`). Setup does everything, and 
 2. It starts Starling in the background, now and at every login.
 3. It adds you as a person, with your own inbox.
 4. It connects Claude Code, so every chat on this laptop can join Starling.
-5. It turns on the phone relay, so your phone can reach Starling from anywhere.
+5. If your mesh has a phone relay, the laptop uses it (laptops that join get it from the others automatically), so your phone can reach Starling from anywhere.
 6. It opens the console in your browser, already signed in.
 
 That's the only terminal command you need. Everything else is in the console or in your Claude Code chats.
@@ -137,7 +137,7 @@ In Setup, then **People**, then **Add**, type their name. You get a QR code and 
 
 ## 6. Use it from your phone
 
-Your phone reaches your laptops through the **Starling relay**, which runs on Cloudflare. `starling setup` turns it on, so there is nothing to install on the phone.
+Your phone reaches your laptops through your team's **Starling relay**, which runs on Cloudflare. It's set once for the whole mesh (`starling relay https://<your-relay>.pages.dev`, or `starling setup --relay …` on the first laptop); every laptop that joins gets it automatically. There's nothing to install on the phone. A brand-new mesh has no relay until you set one: deploy your own in about 5 minutes with [relay/README.md](relay/README.md).
 
 1. On your laptop, open the console (`starling open`), tap your name at the top left, and choose **Sign in on another phone**.
 2. Scan the QR code with the phone's camera. It opens your team's private link, `https://<your-relay>.pages.dev/m/<your mesh id>/`, and signs you in. The code works once, for 10 minutes.
@@ -220,7 +220,7 @@ Run `starling open` on the laptop. On a phone, get a new sign-in link (your name
 **What does Starling change on my laptop?**
 - `~/.starling/`: its data (keys, database, received files, logs).
 - A background service: launchd on Mac, systemd on Linux, Task Scheduler on Windows.
-- An outgoing connection to the phone relay (`<your-relay>.pages.dev` on Cloudflare). Turn it off with `starling relay --off`.
+- An outgoing connection to your phone relay (on Cloudflare), if the mesh has one. Turn it off with `starling relay --off`.
 - Claude Code's user settings: one MCP server named `starling` and three hooks in `~/.claude/settings.json` (`UserPromptSubmit`, `SessionStart`, `Stop`). Your other settings are kept.
 
 **Is it safe?**

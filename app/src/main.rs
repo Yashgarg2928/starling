@@ -257,7 +257,7 @@ async fn main() -> Result<()> {
                 println!("Claude Code is no longer connected to Starling on this laptop. Your agents and messages are kept.");
                 return Ok(());
             }
-            let relay = if no_relay { None } else { Some(relay.unwrap_or_else(|| proto::DEFAULT_RELAY.to_string())) };
+            let relay = if no_relay { None } else { relay.or_else(proto::default_relay) };
             setup(&paths, custom_home, name, human, no_service, no_claude, no_open, relay).await
         }
         Cmd::Open { human, print } => open_console(&paths, human, print).await,
@@ -629,7 +629,7 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                     println!("phone link: {}", r["phone_link"].as_str().unwrap_or(""));
                     println!("\nSign a phone in: `starling human qr <name>`, or in the console tap your name, then Sign in on another phone.");
                 }
-                None => println!("No phone relay. Turn it on with `starling relay {}`.", proto::DEFAULT_RELAY),
+                None => println!("No phone relay. Turn it on with `starling relay https://<your-relay>.pages.dev` (see relay/README.md)."),
             }
         }
         Cmd::Revoke { name } => {
@@ -699,7 +699,7 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                         let bind = st["console"].as_str().unwrap_or("").to_string();
                         if bind.starts_with("127.") || bind.starts_with("localhost") {
                             println!("Note: this console only listens on {bind}, so a phone can't reach it.");
-                            println!("Turn on the phone relay (`starling relay {}`), or pass --url with an address the phone can reach.\n", proto::DEFAULT_RELAY);
+                            println!("Turn on the phone relay (`starling relay https://<your-relay>.pages.dev`), or pass --url with an address the phone can reach.\n");
                         }
                         format!("http://{bind}")
                     }

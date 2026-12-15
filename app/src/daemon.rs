@@ -260,7 +260,7 @@ impl Daemon {
         Some((g("relay_url")?, g("relay_mesh")?, g("relay_secret")?, g("relay_updated").and_then(|v| v.parse().ok()).unwrap_or(0)))
     }
 
-    /// The phone link base, e.g. https://<your-relay>.pages.dev/m/<mesh>.
+    /// The phone link base, e.g. https://<relay>.pages.dev/m/<mesh>.
     pub fn relay_base(&self) -> Option<String> {
         self.relay_config().map(|(u, m, _, _)| format!("{}/m/{m}", u.trim_end_matches('/')))
     }

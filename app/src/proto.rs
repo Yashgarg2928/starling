@@ -112,7 +112,12 @@ pub const DEFAULT_HUMAN: &str = "me";
 
 /// The phone relay `starling setup` uses unless told otherwise (Cloudflare Pages site
 /// backed by the relay worker in `relay/`). Anyone can deploy their own and pass --relay.
-pub const DEFAULT_RELAY: &str = "https://<your-relay>.pages.dev";
+/// The phone relay `starling setup` uses when none is given: `STARLING_RELAY` if set.
+/// There is no built-in relay. A laptop that joins a mesh gets the mesh's relay from the
+/// other laptops; a new mesh needs one passed (`--relay`) or set later (`starling relay <url>`).
+pub fn default_relay() -> Option<String> {
+    std::env::var("STARLING_RELAY").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
 
 pub fn hash_token(token: &str) -> String {
     blake3::hash(token.trim().as_bytes()).to_hex().to_string()

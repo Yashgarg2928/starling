@@ -1,5 +1,6 @@
 # The Starling phone site (Cloudflare Pages). Open https://<this site>/m/<mesh id>/ on a
 # phone: requests under /m/ go to the relay's Durable Object (worker "starling-relay").
+# Your Pages project name: the site becomes https://<name>.pages.dev
 name = "your-starling-relay"
 pages_build_output_dir = "public"
 compatibility_date = "2025-09-01"

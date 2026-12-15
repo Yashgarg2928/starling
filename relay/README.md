@@ -16,7 +16,7 @@ laptop daemons ──WebSocket── /m/<mesh>/_relay   (each laptop keeps one o
 - Bodies are streamed in 256 KB chunks with acknowledgements, so large files work in both directions.
 - Idle laptops cost nothing: the Durable Object uses WebSocket hibernation, and keep-alive pings are answered without waking it.
 
-The live deployment is `https://<your-relay>.pages.dev` (the default in `starling setup`).
+Starling has no built-in relay address. Each team deploys its own (below, about 5 minutes on the free plan) and sets it once; the address is then shared with every laptop in the mesh, including laptops that join later.
 
 This is only for phones. Laptops talk to each other directly, peer to peer (iroh), using n0's public relays as a fallback when a direct path isn't possible. Running your own iroh relay needs a server with UDP (for example a small VPS); it can't run on Cloudflare.
 
@@ -35,7 +35,7 @@ npx wrangler pages deploy --branch main
 
 If the worker deploy says you need a workers.dev subdomain, open Workers in the Cloudflare dashboard once (it creates one), then deploy again.
 
-If you named the Pages project something other than `your-starling-relay`, change `name` in `pages/wrangler.toml` to match. Then point your laptops at it:
+Set `name` in `pages/wrangler.toml` to your Pages project name. Then point Starling at it, on any one laptop:
 
 ```bash
 starling relay https://<your-name>.pages.dev
