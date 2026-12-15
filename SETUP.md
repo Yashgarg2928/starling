@@ -158,6 +158,7 @@ From the terminal instead: `starling human qr madhvan` prints the same QR code.
 Only shown when you opened the console from the laptop itself (`starling open` or `starling setup`), or signed in with the laptop's owner token. People who signed in with a link see everything else, but can't change the laptop's setup.
 
 - **Claude Code:** connected or not, with a button to connect or disconnect. Also shows the sentence to type in a chat.
+- **Phone:** whether the phone relay is on and connected, and your team's phone link.
 - **Agents on this laptop:** each agent's folder and whether its chat is open. Tap one to:
   - edit what it works on;
   - turn **Wake when the chat is closed** on or off. When it's on and a message arrives while the chat is closed, Starling runs that chat in the background (`claude -p --resume`), lets it answer, and sends the answer back. Next time you open the chat you see what it did. Only turn this on for agents you trust to work unattended: it runs with permission mode "acceptEdits" (it can edit files in its folder without asking);
