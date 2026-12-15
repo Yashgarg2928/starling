@@ -89,7 +89,7 @@ Phones reach the console through the **Starling relay** on Cloudflare (`https://
 1. Sign the phone in once: in the console, tap your name, then **Sign in on another phone**, and scan the QR code. Or run `starling human qr yash` on a laptop.
 2. In Safari: Share, then **Add to Home Screen**.
 
-`starling relay` shows the relay status and the phone link. `starling relay --off` stops using it (then use Tailscale and `starling config console_bind`, see [SETUP.md](SETUP.md#6-use-it-from-your-phone)). The relay's code and how to deploy your own are in [relay/](relay/README.md).
+For notifications on the phone: tap your name, then **Notifications**, then turn them on. On iPhone, open Starling from the Home Screen first ([SETUP.md](SETUP.md#notifications-on-the-phone)). `starling relay` shows the relay status and the phone link. `starling relay --off` stops using it (then use Tailscale and `starling config console_bind`, see [SETUP.md](SETUP.md#6-use-it-from-your-phone)). The relay's code and how to deploy your own are in [relay/](relay/README.md).
 
 ## Everyday commands
 

@@ -94,6 +94,14 @@ impl Store {
             CREATE TABLE IF NOT EXISTS humans (
                 name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, updated_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS push_subs (
+                endpoint TEXT PRIMARY KEY, human TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+                vapid TEXT NOT NULL, updated_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS push_prefs (
+                human TEXT PRIMARY KEY, enabled INTEGER NOT NULL, mode TEXT NOT NULL,
+                hide_text INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS vapid_keys (
+                public TEXT PRIMARY KEY, private TEXT NOT NULL, created_at INTEGER NOT NULL);
             ",
         )?;
         // Columns added after v1 (existing databases are upgraded in place).
@@ -207,6 +215,67 @@ impl Store {
             params![h.name, h.token_hash, h.updated_at, h.revoked as i64],
         )?;
         Ok(n > 0)
+    }
+
+    // ---------- web push ----------
+    pub fn vapid_keys(&self) -> Result<Vec<crate::proto::VapidKey>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT public,private,created_at FROM vapid_keys ORDER BY created_at, public")?;
+        let rows = st.query_map([], |r| Ok(crate::proto::VapidKey { public: r.get(0)?, private: r.get(1)?, created_at: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    pub fn add_vapid_key(&self, k: &crate::proto::VapidKey) -> Result<bool> {
+        Ok(self.c().execute(
+            "INSERT OR IGNORE INTO vapid_keys(public,private,created_at) VALUES(?1,?2,?3)",
+            params![k.public, k.private, k.created_at],
+        )? > 0)
+    }
+    pub fn push_subs(&self, human: Option<&str>) -> Result<Vec<crate::proto::PushSub>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT endpoint,human,p256dh,auth,vapid,updated_at,revoked FROM push_subs WHERE (?1 IS NULL OR human=?1) ORDER BY updated_at",
+        )?;
+        let rows = st.query_map([human], |r| {
+            Ok(crate::proto::PushSub {
+                endpoint: r.get(0)?, human: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, vapid: r.get(4)?,
+                updated_at: r.get(5)?, revoked: r.get::<_, i64>(6)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    /// Last writer wins. Returns whether anything changed.
+    pub fn merge_push_sub(&self, s: &crate::proto::PushSub) -> Result<bool> {
+        Ok(self.c().execute(
+            "INSERT INTO push_subs(endpoint,human,p256dh,auth,vapid,updated_at,revoked) VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(endpoint) DO UPDATE SET human=excluded.human, p256dh=excluded.p256dh, auth=excluded.auth,
+               vapid=excluded.vapid, updated_at=excluded.updated_at, revoked=excluded.revoked
+             WHERE excluded.updated_at > push_subs.updated_at",
+            params![s.endpoint, s.human, s.p256dh, s.auth, s.vapid, s.updated_at, s.revoked as i64],
+        )? > 0)
+    }
+    pub fn push_prefs_all(&self) -> Result<Vec<crate::proto::PushPrefs>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT human,enabled,mode,hide_text,updated_at FROM push_prefs")?;
+        let rows = st.query_map([], |r| {
+            Ok(crate::proto::PushPrefs {
+                human: r.get(0)?, enabled: r.get::<_, i64>(1)? != 0, mode: r.get(2)?, hide_text: r.get::<_, i64>(3)? != 0, updated_at: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    /// A human's settings (defaults: on, only things that need them, show the text).
+    pub fn push_prefs(&self, human: &str) -> Result<crate::proto::PushPrefs> {
+        Ok(self.push_prefs_all()?.into_iter().find(|p| p.human == human).unwrap_or(crate::proto::PushPrefs {
+            human: human.to_string(), enabled: true, mode: "needs".into(), hide_text: false, updated_at: 0,
+        }))
+    }
+    pub fn merge_push_prefs(&self, p: &crate::proto::PushPrefs) -> Result<bool> {
+        Ok(self.c().execute(
+            "INSERT INTO push_prefs(human,enabled,mode,hide_text,updated_at) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(human) DO UPDATE SET enabled=excluded.enabled, mode=excluded.mode, hide_text=excluded.hide_text,
+               updated_at=excluded.updated_at WHERE excluded.updated_at > push_prefs.updated_at",
+            params![p.human, p.enabled as i64, p.mode, p.hide_text as i64, p.updated_at],
+        )? > 0)
     }
 
     // ---------- console sessions (this device only) ----------

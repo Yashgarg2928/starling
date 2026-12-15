@@ -31,6 +31,8 @@ use crate::{
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:7777";
 const PAGE: &str = include_str!("console.html");
+const SW: &str = include_str!("sw.js");
+const ICON: &[u8] = include_bytes!("icon.png");
 const COOKIE: &str = "starling_session";
 
 pub async fn serve(d: Arc<Daemon>) -> anyhow::Result<()> {
@@ -64,6 +66,13 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/upload", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/api/file", get(file))
         .route("/api/admin", post(admin))
+        .route("/sw.js", get(service_worker))
+        .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], ICON) }))
+        .route("/api/push", get(push_get))
+        .route("/api/push/subscribe", post(push_subscribe))
+        .route("/api/push/unsubscribe", post(push_unsubscribe))
+        .route("/api/push/prefs", post(push_prefs))
+        .route("/api/push/test", post(push_test))
         .with_state(d)
 }
 
@@ -400,7 +409,7 @@ fn mime(name: &str) -> &'static str {
 async fn manifest() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "application/manifest+json")],
-        r##"{"name":"Starling","short_name":"Starling","display":"standalone","background_color":"#0d0f14","theme_color":"#0d0f14","start_url":"./"}"##,
+        r##"{"name":"Starling","short_name":"Starling","display":"standalone","background_color":"#0b0d12","theme_color":"#0b0d12","start_url":"./","scope":"./","icons":[{"src":"icon.png","sizes":"180x180","type":"image/png"}]}"##,
     )
 }
 
@@ -486,4 +495,93 @@ async fn admin(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         other => return Err((StatusCode::BAD_REQUEST, format!("unknown setup action {other}"))),
     };
     Ok(Json(out))
+}
+
+// ---------------------------------------------------------------------------
+// Phone notifications (Web Push). The service worker is served from the console's own
+// folder, so on the relay its scope is /m/<mesh>/ and on a laptop it's /.
+// ---------------------------------------------------------------------------
+
+async fn service_worker() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], SW)
+}
+
+/// The VAPID key to subscribe with, this person's settings, and their phones.
+async fn push_get(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let me = human_of(&caller);
+    let key = d.vapid_current().await.map_err(err)?;
+    let prefs = d.store.push_prefs(&me).map_err(err)?;
+    let subs: Vec<String> = d.store.push_subs(Some(&me)).map_err(err)?.into_iter().filter(|s| !s.revoked).map(|s| s.endpoint).collect();
+    Ok(Json(json!({"key": key.public, "prefs": prefs, "endpoints": subs})))
+}
+
+#[derive(Deserialize)]
+struct SubBody {
+    endpoint: String,
+    keys: SubKeys,
+    key: String,
+}
+#[derive(Deserialize)]
+struct SubKeys {
+    p256dh: String,
+    auth: String,
+}
+
+async fn push_subscribe(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<SubBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let me = human_of(&caller);
+    d.push_subscribe(&me, &b.endpoint, &b.keys.p256dh, &b.keys.auth, &b.key).await.map_err(err)?;
+    info!("console: {me} turned on notifications on a device");
+    Ok(Json(json!("ok")))
+}
+
+#[derive(Deserialize)]
+struct EndpointBody {
+    endpoint: String,
+}
+
+async fn push_unsubscribe(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<EndpointBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let me = human_of(&caller);
+    // Only your own phones.
+    if d.store.push_subs(Some(&me)).map_err(err)?.iter().any(|s| s.endpoint == b.endpoint) {
+        d.push_unsubscribe(&b.endpoint).await.map_err(err)?;
+    }
+    Ok(Json(json!("ok")))
+}
+
+#[derive(Deserialize)]
+struct PrefsBody {
+    enabled: bool,
+    mode: String,
+    hide_text: bool,
+}
+
+async fn push_prefs(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<PrefsBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let me = human_of(&caller);
+    d.set_push_prefs(crate::proto::PushPrefs { human: me, enabled: b.enabled, mode: b.mode, hide_text: b.hide_text, updated_at: 0 })
+        .await
+        .map_err(err)?;
+    Ok(Json(json!("saved")))
+}
+
+async fn push_test(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let me = human_of(&caller);
+    let env = crate::proto::Envelope {
+        v: 1,
+        id: "test".into(),
+        from: format!("starling@{}", d.name),
+        to: format!("{me}@{}", d.name),
+        body: String::new(),
+        attachments: vec![],
+        reply_to: None,
+        hops: 0,
+        trust: "agent".into(),
+        created_at: now_ms(),
+    };
+    let n = d.push_to_human(&me, &env, Some("Notifications work. You'll get one when an agent needs you.")).await.map_err(err)?;
+    Ok(Json(json!({"sent": n})))
 }

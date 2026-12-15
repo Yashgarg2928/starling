@@ -327,6 +327,75 @@ async function refresh(){
     render();
   }catch(e){} finally{ inflight = false; }
 }
+// ============ phone notifications (Web Push) ============
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const pushCapable = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushSub = null; // this device's subscription, if any
+async function pushInit(){
+  if (!('serviceWorker' in navigator)) return;
+  try{ const reg = await navigator.serviceWorker.register('sw.js'); if (pushCapable) pushSub = await reg.pushManager.getSubscription(); }catch(e){}
+}
+function pushState(){
+  if (isIOS && !standalone) return 'home';         // iOS: only home-screen apps get push
+  if (!pushCapable) return 'unsupported';
+  if (Notification.permission === 'denied') return 'blocked';
+  return pushSub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+function b64uBytes(s){ s=s.replace(/-/g,'+').replace(/_/g,'/'); const b=atob(s+'='.repeat((4-s.length%4)%4)); return Uint8Array.from(b, c=>c.charCodeAt(0)); }
+function bytesB64u(buf){ return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+async function pushOn(btn){
+  // iOS only shows the permission prompt from a tap, so ask before anything else.
+  let perm;
+  try{ perm = await Notification.requestPermission(); }catch(e){ return toast(e.message); }
+  if (perm !== 'granted'){ toast(perm==='denied'?'Notifications are blocked in Settings':'Not turned on'); return notifSheet(); }
+  if (btn){ btn.disabled = true; btn.textContent = 'Turning on...'; }
+  try{
+    const reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
+    const info = await api(BASE+'/api/push');
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options?.applicationServerKey && bytesB64u(sub.options.applicationServerKey) !== info.key){ await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64uBytes(info.key)});
+    const j = sub.toJSON();
+    await api(BASE+'/api/push/subscribe', {endpoint: j.endpoint, keys: j.keys, key: info.key});
+    pushSub = sub; toast('Notifications on');
+  }catch(e){ toast(e.message); }
+  render(); if (!$('sheet').classList.contains('hidden') && $('ntfBox')) notifSheet();
+}
+async function pushOff(){
+  try{ if (pushSub){ await api(BASE+'/api/push/unsubscribe', {endpoint: pushSub.endpoint}); await pushSub.unsubscribe(); } pushSub = null; toast('Off on this device'); }
+  catch(e){ toast(e.message); }
+  notifSheet();
+}
+async function savePushPrefs(){
+  const on = id => $(id)?.classList.contains('on');
+  try{ await api(BASE+'/api/push/prefs', {enabled: on('pfOn'), mode: on('pfAll')?'all':'needs', hide_text: on('pfHide')}); }catch(e){ toast(e.message); }
+}
+async function notifSheet(){
+  let info = {prefs:{enabled:true, mode:'needs', hide_text:false}, endpoints:[]};
+  try{ info = await api(BASE+'/api/push'); }catch(e){}
+  const st = pushState(), p = info.prefs, n = info.endpoints.length;
+  const here = {
+    home: `<div class="sub" style="margin-bottom:12px">On iPhone, notifications work only in the Home Screen app. In Safari, tap Share, then <b>Add to Home Screen</b>. Open Starling from there and come back here.</div>`,
+    unsupported: `<div class="sub" style="margin-bottom:12px">This browser can't show notifications.</div>`,
+    blocked: `<div class="sub" style="margin-bottom:12px">Notifications are blocked for Starling. Allow them in Settings, then come back.</div>`,
+    off: `<button class="btn pri" data-act="pushon" style="width:100%;justify-content:center;margin-bottom:12px">Turn on notifications on this device</button>`,
+    on: `<div class="row" style="margin-bottom:4px"><span class="dot working"></span>On for this device<span class="r"><button class="link" data-act="pushoff">Turn off</button></span></div>`,
+  }[st];
+  const sw = (id, on, t, d) => `<button class="sw ${on?'on':''}" id="${id}" data-act="pushpref"><div class="mid"><div>${t}</div>${d?`<div class="sub">${d}</div>`:''}</div><i></i></button>`;
+  sheet(`<div id="ntfBox"><h2>Notifications</h2><div class="sub" style="margin:4px 0 14px">${n?`${n} device${n>1?'s':''} of yours get${n>1?'':'s'} them.`:'None of your devices get them yet.'}</div>
+    ${here}
+    ${sw('pfOn', p.enabled, 'Notify me', '')}
+    ${sw('pfAll', p.mode==='all', 'Also messages for anyone', 'Messages sent to "me" rather than to you by name.')}
+    ${sw('pfHide', p.hide_text, 'Hide message text', 'Show only who it is from.')}
+    <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="pushtest">Send a test</button><button class="link" data-act="close">Close</button></div></div>`);
+}
+function renderNudge(){
+  const el = $('ibNudge'); if (!el) return;
+  const st = pushState(), show = (isIOS || BASE) && !localStorage.getItem('starling_nudge') && (st==='off' || (st==='home' && isIOS));
+  el.innerHTML = show ? `<div class="row" style="margin:0 0 12px;gap:10px"><div style="flex:1"><div>Get notified on this ${isIOS?'phone':'device'}</div><div class="sub">${st==='home'?'First add Starling to your Home Screen (Share, then Add to Home Screen).':'When an agent needs you or someone messages you.'}</div></div>${st==='off'?'<button class="btn pri" data-act="pushon">Turn on</button>':''}<button class="link" data-act="nudgeoff">Not now</button></div>` : '';
+}
+
 function startPolling(){ clearInterval(polling); polling = setInterval(()=>{ if(!document.hidden) refresh(); }, 2000); }
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) refresh(); });
 
@@ -374,6 +443,7 @@ function render(){
   if (!S) return;
   const n = mine().length, me = meName();
   $('meBtn').innerHTML = avatar(me) + esc(title(me));
+  renderNudge();
   document.title = (n?`(${n}) `:'') + 'Starling - ' + title(me);
   document.querySelectorAll('[data-n]').forEach(el=>{ el.textContent=n; el.classList.toggle('hidden', !n); });
   $('stopBtn').classList.toggle('hidden', !!S.paused);
@@ -428,7 +498,7 @@ function autosize(t){ t.style.height='auto'; t.style.height=Math.min(t.scrollHei
 const MOUNT = {}, UPDATE = {};
 
 // ---------- Inbox ----------
-MOUNT.inbox = v => { v.innerHTML = `<div class="vh"><h1>Inbox</h1></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you.</div><div class="others" id="ibOthers"></div>`; };
+MOUNT.inbox = v => { v.innerHTML = `<div class="vh"><h1>Inbox</h1></div><div id="ibNudge"></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you.</div><div class="others" id="ibOthers"></div>`; };
 // A hand-off from the other founder points (reply_to) at the agent's original question.
 function origin(m){ if(!isHuman(m.from) || !m.reply_to) return null; const o=M.get(m.reply_to); return o && !isHuman(o.from) ? o : null; }
 UPDATE.inbox = v => {
@@ -729,7 +799,8 @@ function accountSheet(){
   const me = meName(), devs = S.devices||[];
   sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">${avatar(me,44)}<div><h2>${esc(title(me))}</h2><div class="sub">Signed in on ${esc(S.device)}${S.me.owner?' with the owner token':''}</div></div></div>
     <div id="qrBox"></div>
-    <button class="btn" data-act="qr" style="width:100%;justify-content:center;margin-bottom:14px">Sign in on another phone</button>
+    <button class="btn" data-act="qr" style="width:100%;justify-content:center;margin-bottom:8px">Sign in on another phone</button>
+    <button class="btn" data-act="notif" style="width:100%;justify-content:center;margin-bottom:14px">Notifications</button>
     <div class="sub" style="margin-bottom:4px">Laptops</div>
     ${devs.map(d=>`<div class="row"><span class="dot ${d.online?'working':'offline'}"></span>${esc(d.name)}<span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></div>`).join('')}
     <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="logout">Sign out</button><button class="link" data-act="close">Close</button></div>`);
@@ -794,6 +865,12 @@ document.addEventListener('click', async e=>{
     case 'resume': try{ await api(BASE+'/api/pause', {paused:false}); toast('Resumed'); refresh(); }catch(err){ toast(err.message); } break;
     case 'account': accountSheet(); break;
     case 'qr': showQr(); break;
+    case 'notif': notifSheet(); break;
+    case 'pushon': pushOn(el); break;
+    case 'pushoff': pushOff(); break;
+    case 'pushtest': try{ const r=await api(BASE+'/api/push/test', {}); toast(r.sent?`Sent to ${r.sent} device${r.sent>1?'s':''}`:'No device has notifications on'); }catch(err){ toast(err.message); } break;
+    case 'pushpref': { el.classList.toggle('on'); savePushPrefs(); break; }
+    case 'nudgeoff': localStorage.setItem('starling_nudge', '1'); render(); break;
     case 'logout': await fetch(BASE+'/api/logout', {method:'POST', headers:{'X-Starling':'1'}}); closeSheet(); showLogin(); break;
     case 'newtask': newTaskSheet(); break;
     case 'ntsend': sendNewTask(); break;
@@ -815,6 +892,7 @@ async function boot(){
     if (m[2]) localStorage.setItem(DEV_KEY, m[2]); // the laptop that made this one-time code
     try{ const r = await api(BASE+'/api/login', {code: m[1]}); if(r.device) localStorage.setItem(DEV_KEY, r.device); }catch(e){ toast(e.message); } }
   onRoute();
+  await pushInit();
   cursor = 0; await refresh();
   if (!S) return;
   startPolling();

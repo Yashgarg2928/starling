@@ -60,6 +60,42 @@ pub struct AgentInfo {
 }
 
 /// A named human (e.g. yash, madhvan). Mesh-wide: synced to every device like members.
+/// A phone (browser) subscribed to Web Push for a human. Synced mesh-wide, so any
+/// laptop that delivers a message to that human can notify the phone. Last writer wins.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PushSub {
+    pub endpoint: String,
+    pub human: String,
+    /// Browser public key (base64url, 65 bytes) and auth secret (base64url, 16 bytes).
+    pub p256dh: String,
+    pub auth: String,
+    /// The VAPID public key (base64url) the subscription was made with.
+    pub vapid: String,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+/// A human's notification settings. Synced mesh-wide, last writer wins.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PushPrefs {
+    pub human: String,
+    pub enabled: bool,
+    /// "needs": only messages addressed to this person. "all": also messages to anyone (`me`).
+    pub mode: String,
+    pub hide_text: bool,
+    pub updated_at: i64,
+}
+
+/// A VAPID key pair (base64url). Every key ever made is kept and synced, so each
+/// subscription can always be signed with the key it was made with.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct VapidKey {
+    pub public: String,
+    pub private: String,
+    pub created_at: i64,
+}
+
 /// Only a hash of the token is stored or synced. Merge: last writer (updated_at) wins.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Human {
@@ -108,6 +144,8 @@ pub enum Frame {
     /// A console sign-in (or sign-out) of a named human, so a phone's session works through
     /// any laptop of the mesh (the relay may reach a different laptop each time).
     Session { hash: String, human: String, created_at: i64, #[serde(default)] revoked: bool },
+    /// Web Push state: VAPID keys, phone subscriptions and notification settings.
+    Push { keys: Vec<VapidKey>, subs: Vec<PushSub>, prefs: Vec<PushPrefs> },
     /// The mesh's phone relay (Cloudflare): every laptop keeps a connection to it.
     Relay { url: String, mesh: String, secret: String, updated_at: i64 },
     /// A human read or answered these messages: mark them read here too (human inboxes only).

@@ -24,6 +24,8 @@ use iroh_blobs::{
 use tokio::sync::Notify;
 use tracing::{info, warn};
 
+use serde_json::json;
+
 use crate::{
     paths::Paths,
     proto::*,
@@ -58,6 +60,8 @@ pub struct Daemon {
     /// Last time we heard from (or successfully reached) each peer device, unix ms.
     peer_seen: Mutex<HashMap<String, i64>>,
     http: reqwest::Client,
+    /// Message ids already pushed to phones (so one message never notifies twice).
+    pushed: Mutex<std::collections::VecDeque<String>>,
     router: Mutex<Option<Router>>,
     /// Wake-up requests (agent, message). Decoupled through a queue so that
     /// "deliver → spawn agent → agent replies → deliver" isn't one recursive future.
@@ -132,6 +136,7 @@ impl Daemon {
             downloading: Default::default(),
             peer_seen: Default::default(),
             http: reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?,
+            pushed: Default::default(),
             router: Mutex::new(None),
             login_codes: Default::default(),
             pid_links: Default::default(),
@@ -240,6 +245,7 @@ impl Daemon {
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
         }
+        self.push_state_broadcast().await;
         // Phone sessions, so a laptop that was asleep when someone signed in learns them.
         if let Ok(list) = self.store.shared_sessions() {
             for (hash, human, created_at) in list {
@@ -566,6 +572,9 @@ impl Daemon {
         self.new_msg.notify_waiters();
 
         if self.is_human(&agent) {
+            let d = self.clone();
+            let (to, e) = (agent.clone(), env.clone());
+            tokio::spawn(async move { d.notify_push(&to, &e).await });
             self.notify_human(&agent, &env).await;
             return;
         }
@@ -828,6 +837,187 @@ impl Daemon {
     }
 
     // ------------------------------------------------------------------
+    // Phone notifications (Web Push)
+    // ------------------------------------------------------------------
+
+    /// The mesh's VAPID key: the oldest one known (the same on every laptop once synced).
+    /// Made on first use.
+    pub async fn vapid_current(&self) -> Result<VapidKey> {
+        if let Some(k) = self.store.vapid_keys()?.into_iter().next() {
+            return Ok(k);
+        }
+        let sk = crate::webpush::new_secret();
+        let k = VapidKey {
+            public: crate::webpush::b64u(&crate::webpush::public_bytes(&sk)),
+            private: crate::webpush::b64u(&sk.to_bytes()),
+            created_at: now_ms(),
+        };
+        self.store.add_vapid_key(&k)?;
+        self.push_state_broadcast().await;
+        Ok(k)
+    }
+
+    pub async fn push_state_broadcast(&self) {
+        let (Ok(keys), Ok(subs), Ok(prefs)) = (self.store.vapid_keys(), self.store.push_subs(None), self.store.push_prefs_all()) else {
+            return;
+        };
+        if keys.is_empty() && subs.is_empty() && prefs.is_empty() {
+            return;
+        }
+        self.broadcast(Frame::Push { keys, subs, prefs }).await;
+    }
+
+    pub async fn push_subscribe(&self, human: &str, endpoint: &str, p256dh: &str, auth: &str, vapid: &str) -> Result<()> {
+        if !push_endpoint_ok(endpoint) {
+            bail!("this push service isn't supported");
+        }
+        let key = crate::webpush::unb64u(p256dh)?;
+        p256::PublicKey::from_sec1_bytes(&key).map_err(|_| anyhow!("bad p256dh key"))?;
+        if crate::webpush::unb64u(auth)?.len() != 16 {
+            bail!("bad auth secret");
+        }
+        if !self.store.vapid_keys()?.iter().any(|k| k.public == vapid) {
+            bail!("unknown VAPID key: reload the page");
+        }
+        self.store.merge_push_sub(&PushSub {
+            endpoint: endpoint.into(), human: human.into(), p256dh: p256dh.into(), auth: auth.into(), vapid: vapid.into(),
+            updated_at: now_ms(), revoked: false,
+        })?;
+        self.push_state_broadcast().await;
+        Ok(())
+    }
+
+    pub async fn push_unsubscribe(&self, endpoint: &str) -> Result<()> {
+        if let Some(mut s) = self.store.push_subs(None)?.into_iter().find(|s| s.endpoint == endpoint) {
+            s.revoked = true;
+            s.updated_at = now_ms().max(s.updated_at + 1);
+            self.store.merge_push_sub(&s)?;
+            self.push_state_broadcast().await;
+        }
+        Ok(())
+    }
+
+    pub async fn set_push_prefs(&self, mut p: PushPrefs) -> Result<()> {
+        if !["needs", "all"].contains(&p.mode.as_str()) {
+            bail!("mode must be needs or all");
+        }
+        p.updated_at = now_ms();
+        self.store.merge_push_prefs(&p)?;
+        self.push_state_broadcast().await;
+        Ok(())
+    }
+
+    /// Notify phones about a message delivered here to a human. Only this laptop delivers
+    /// that message, so it's the only one that notifies (plus an id check, to be sure).
+    async fn notify_push(&self, to: &str, env: &Envelope) {
+        {
+            let mut seen = self.pushed.lock().unwrap();
+            if seen.contains(&env.id) {
+                return;
+            }
+            seen.push_back(env.id.clone());
+            if seen.len() > 500 {
+                seen.pop_front();
+            }
+        }
+        let (sender, _) = split_addr(&env.from);
+        // `me` means "anyone": everyone who asked for all messages. A name: just that person.
+        let people: Vec<String> = if to == DEFAULT_HUMAN {
+            self.human_names().into_iter().filter(|h| h == DEFAULT_HUMAN || self.store.push_prefs(h).map(|p| p.mode == "all").unwrap_or(false)).collect()
+        } else {
+            vec![to.to_string()]
+        };
+        for h in people.into_iter().filter(|h| h != sender) {
+            if let Err(e) = self.push_to_human(&h, env, None).await {
+                warn!("push to {h}: {e:#}");
+            }
+        }
+    }
+
+    /// Send one notification to every phone of `human`. `test`: a test message instead.
+    /// Returns how many phones accepted it.
+    pub async fn push_to_human(&self, human: &str, env: &Envelope, test: Option<&str>) -> Result<usize> {
+        let prefs = self.store.push_prefs(human)?;
+        if !prefs.enabled && test.is_none() {
+            return Ok(0);
+        }
+        let subs: Vec<PushSub> = self.store.push_subs(Some(human))?.into_iter().filter(|s| !s.revoked).collect();
+        if subs.is_empty() {
+            return Ok(0);
+        }
+        let (sender, _) = split_addr(&env.from);
+        let human_sender = self.is_human(sender);
+        let payload = match test {
+            Some(t) => json!({"title": "Starling", "body": t, "url": "#/inbox", "tag": "test"}),
+            None => {
+                let mut body: String = env.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+                if env.body.chars().count() > 100 {
+                    body.push_str("...");
+                }
+                if !env.attachments.is_empty() {
+                    let f = format!("{} file{}", env.attachments.len(), if env.attachments.len() > 1 { "s" } else { "" });
+                    body = if body.is_empty() { f } else { format!("{body} [{f}]") };
+                }
+                if prefs.hide_text {
+                    body = "New message".into();
+                }
+                let title = if human_sender { capitalize(sender) } else { sender.to_string() };
+                let url = if human_sender { "#/inbox".to_string() } else { format!("#/a/{}", url_encode(&env.from)) };
+                json!({"title": title, "body": body, "url": url, "tag": env.id})
+            }
+        };
+        let keys = self.store.vapid_keys()?;
+        let mut ok = 0;
+        for s in subs {
+            if !push_endpoint_ok(&s.endpoint) {
+                continue;
+            }
+            let Some(k) = keys.iter().find(|k| k.public == s.vapid) else { continue };
+            match self.send_push(&s, k, payload.to_string().as_bytes()).await {
+                Ok(true) => ok += 1,
+                Ok(false) => {
+                    // Gone (404/410): this phone unsubscribed or the app was removed.
+                    info!("push: removing expired subscription of {human}");
+                    let _ = self.push_unsubscribe(&s.endpoint).await;
+                }
+                Err(e) => warn!("push to {human}: {e:#}"),
+            }
+        }
+        if ok > 0 {
+            info!("push: notified {ok} device(s) of {human}");
+        }
+        Ok(ok)
+    }
+
+    /// Ok(true) delivered, Ok(false) the subscription is gone.
+    async fn send_push(&self, s: &PushSub, k: &VapidKey, payload: &[u8]) -> Result<bool> {
+        use crate::webpush as wp;
+        let sk = p256::SecretKey::from_slice(&wp::unb64u(&k.private)?).map_err(|_| anyhow!("bad VAPID key"))?;
+        let body = wp::encrypt(payload, &wp::unb64u(&s.p256dh)?, &wp::unb64u(&s.auth)?)?;
+        let auth = wp::vapid_header(&s.endpoint, &sk, "https://<your-relay>.pages.dev")?;
+        let r = self
+            .http
+            .post(&s.endpoint)
+            .header("Authorization", auth)
+            .header("TTL", "86400")
+            .header("Urgency", "high")
+            .header("Content-Encoding", "aes128gcm")
+            .header("Content-Type", "application/octet-stream")
+            .body(body)
+            .send()
+            .await?;
+        match r.status().as_u16() {
+            200..=299 => Ok(true),
+            404 | 410 => {
+                let c = r.status().as_u16();
+                info!("push service answered {c} (subscription gone): {}", r.text().await.unwrap_or_default().chars().take(200).collect::<String>());
+                Ok(false)
+            }
+            c => bail!("push service answered {c}: {}", r.text().await.unwrap_or_default().chars().take(200).collect::<String>()),
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Pause / kill switch
     // ------------------------------------------------------------------
 
@@ -1081,6 +1271,17 @@ impl Daemon {
                     self.store.put_remote_session(&hash, &human, created_at)?;
                 }
             }
+            Frame::Push { keys, subs, prefs } => {
+                for k in keys.iter().filter(|k| k.public.len() < 200 && k.private.len() < 100) {
+                    self.store.add_vapid_key(k)?;
+                }
+                for s in subs.iter().filter(|s| push_endpoint_ok(&s.endpoint) && (s.human == DEFAULT_HUMAN || self.is_human(&s.human))) {
+                    self.store.merge_push_sub(s)?;
+                }
+                for p in prefs.iter().filter(|p| p.human == DEFAULT_HUMAN || self.is_human(&p.human)) {
+                    self.store.merge_push_prefs(p)?;
+                }
+            }
             Frame::Relay { url, mesh, secret, updated_at } => {
                 let mine = self.store.get("relay_updated")?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
                 let ok = mesh.len() == 32 && mesh.chars().all(|c| c.is_ascii_hexdigit()) && secret.len() >= 32 && url.starts_with("https://");
@@ -1296,4 +1497,35 @@ fn spawn_command(cmd: &str) -> tokio::process::Command {
         c.arg("-c").arg(format!("{cmd} \"$STARLING_PROMPT\""));
         c
     }
+}
+
+/// Push endpoints we'll post to: the big browser push services only (a signed-in person
+/// supplies the URL, so anything else is refused). `STARLING_PUSH_ALLOW=<url prefix>`
+/// adds one more, for local tests.
+pub fn push_endpoint_ok(url: &str) -> bool {
+    if let Ok(p) = std::env::var("STARLING_PUSH_ALLOW")
+        && !p.is_empty()
+        && url.starts_with(&p)
+    {
+        return true;
+    }
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    if u.scheme() != "https" || url.len() > 1000 {
+        return false;
+    }
+    let host = u.host_str().unwrap_or("");
+    ["push.apple.com", "fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com"]
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }

@@ -8,6 +8,7 @@ mod mcp;
 mod paths;
 mod proto;
 mod relay;
+mod webpush;
 mod service;
 mod store;
 

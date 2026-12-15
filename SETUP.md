@@ -147,6 +147,31 @@ The phone link works from anywhere (mobile data, any Wi-Fi), as long as at least
 
 From the terminal instead: `starling human qr madhvan` prints the same QR code.
 
+### Notifications on the phone
+
+Starling can notify your phone when an agent messages you or asks you something, or when the other person messages you. It uses standard Web Push, so no extra app is needed.
+
+On iPhone (iOS 16.4 or newer):
+
+1. Add Starling to your Home Screen first (step 3 above). iPhones only allow notifications for Home Screen apps, not for pages in Safari.
+2. Open Starling **from the Home Screen icon**.
+3. Tap **Turn on** on the "Get notified" card in the Inbox, or tap your name, then **Notifications**, then **Turn on notifications on this device**. Allow notifications when iOS asks.
+4. Tap **Send a test**. A notification should arrive within a few seconds.
+
+On Android (Chrome) and on laptops, the same button works in the browser, without adding to the Home Screen.
+
+Settings, in the same Notifications sheet. They apply to all your devices:
+
+- **Notify me**: on or off.
+- **Also messages for anyone**: also notify you about messages sent to `me` (anyone), not just to you by name.
+- **Hide message text**: show only who a message is from.
+
+Only the person a message is for is notified. Messages between agents never notify anyone. Turn it on on each phone you want notified. Tapping a notification opens that conversation.
+
+How it works: whichever laptop receives the message sends the notification straight to Apple's (or Google's) push service, encrypted for your phone, so the relay never sees it. The keys are shared by your laptops, so it works whichever laptop is on. If you remove the Home Screen app, the laptops forget that phone the next time they try to notify it.
+
+The older ntfy option (`starling config ntfy_url ...`) still works, and the two can be used together.
+
 **How private is it?** The relay only passes requests through. It stores nothing except a fingerprint of your mesh's secret, and it can't sign anyone in: every request is still checked by your laptop (your sign-in), exactly as on the laptop itself. The connection is HTTPS, but Cloudflare sits in the middle and could technically read the traffic, as with any website behind Cloudflare. If you prefer no middleman, turn the relay off (`starling relay --off`) and use [Tailscale](https://tailscale.com) instead: set `starling config console_bind <laptop's Tailscale IP>:7777`, restart Starling, and open that address on the phone.
 
 **Your own relay.** The relay code is in `relay/` in this repo. To run your own on your Cloudflare account, see [relay/README.md](relay/README.md), then `starling relay https://<your-site>.pages.dev`.

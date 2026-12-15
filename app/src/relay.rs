@@ -25,6 +25,7 @@ const WINDOW: usize = 8;
 /// Runs for the life of the daemon: connects whenever the mesh has a relay configured.
 pub async fn run(d: Arc<Daemon>) {
     // Two TLS crypto back ends are linked in; pick one for rustls (a no-op if already set).
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut backoff = 2u64;
     loop {
