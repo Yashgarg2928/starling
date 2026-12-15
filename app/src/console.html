@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Starling">
+<meta name="theme-color" content="#0b0d12">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.json">
+<title>Starling</title>
+<style>
+:root{
+  --bg:#0b0d12; --s1:#12151c; --s2:#191d26; --s3:#212634; --line:#232836;
+  --text:#e9ecf2; --dim:#8a92a6; --faint:#596075;
+  --green:#3ecf7a; --blue:#5aa7ff; --amber:#f5b041; --red:#ff5f5f;
+  --r:14px; --tabh:56px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+input,textarea{font:inherit;font-size:16px;color:var(--text)}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+.hidden{display:none!important}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s2);padding:1px 6px;border-radius:6px}
+
+/* ---------- shell ---------- */
+#app{display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top)}
+header{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 12px 8px 14px;height:56px}
+.me{display:flex;align-items:center;gap:9px;min-height:44px;padding-right:8px;font-weight:600}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#0b0d12;flex:0 0 auto;text-transform:uppercase}
+.grow{flex:1}
+.stopbtn{height:36px;padding:0 14px;border-radius:10px;font-weight:600;font-size:14px;color:var(--red);border:1px solid rgba(255,95,95,.35);display:flex;align-items:center;gap:7px}
+.stopbtn i{width:9px;height:9px;background:var(--red);border-radius:2px;display:block}
+#banner{flex:0 0 auto;display:flex;align-items:center;gap:10px;margin:0 12px 8px;padding:10px 12px;border-radius:12px;background:rgba(245,176,65,.13);color:var(--amber);font-size:14px;font-weight:600}
+#banner button{margin-left:auto;background:var(--amber);color:#1d1404;padding:8px 14px;border-radius:9px;font-weight:700}
+main{flex:1;min-height:0;display:flex;position:relative}
+#rail{display:none}
+#view{flex:1;min-width:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#pane{display:none}
+nav#tabs{flex:0 0 auto;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
+nav#tabs button,#rail .nav{display:flex;align-items:center;justify-content:center;gap:7px;height:var(--tabh);color:var(--faint);font-size:13px;font-weight:600;position:relative}
+nav#tabs button svg{width:20px;height:20px}
+nav#tabs button.on,#rail .nav.on{color:var(--text)}
+.count{min-width:19px;height:19px;padding:0 6px;border-radius:10px;background:var(--amber);color:#1d1404;font-size:11.5px;font-weight:800;display:inline-grid;place-items:center}
+
+/* ---------- common ---------- */
+.vh{display:flex;align-items:center;gap:10px;padding:14px 16px 6px}
+.vh h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.2px}
+.vh .act{margin-left:auto;height:36px;padding:0 12px;border-radius:10px;background:var(--s2);font-weight:600;font-size:14px}
+.sub{color:var(--dim);font-size:13px}
+.empty{color:var(--faint);text-align:center;padding:56px 20px;font-size:15px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:0 0 auto;display:inline-block}
+.dot.working{background:var(--green)} .dot.listening{background:var(--blue)} .dot.offline{background:#2b3140}
+.grp{padding:16px 16px 6px;font-size:12.5px;font-weight:600;color:var(--faint);display:flex;gap:8px;align-items:center}
+.btn{height:40px;padding:0 14px;border-radius:10px;background:var(--s3);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.btn.pri{background:var(--text);color:var(--bg)}
+.btn:disabled{opacity:.45}
+.link{color:var(--dim);font-weight:600;font-size:14px;min-height:40px;padding:0 6px;display:inline-flex;align-items:center}
+.file{display:flex;align-items:center;gap:10px;margin-top:8px;padding:9px 11px;border-radius:10px;background:rgba(255,255,255,.05);font-size:14px}
+.file .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file .z{color:var(--dim);font-size:12.5px}
+.file svg{width:18px;height:18px;color:var(--dim);flex:0 0 auto}
+.txt{white-space:pre-wrap;word-break:break-word}
+[data-k] > .c{display:contents}
+
+/* ---------- inbox ---------- */
+.card{margin:10px 12px;padding:14px;border-radius:var(--r);background:var(--s1)}
+.card .top{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.card .who{font-weight:700;font-size:15px}
+.card .meta{color:var(--faint);margin-left:auto;font-size:12.5px;white-space:nowrap}
+.card .tag{color:var(--dim);font-size:12.5px}
+.card .body{margin-top:6px}
+.card .quote{margin-top:8px;padding-left:10px;border-left:2px solid var(--line);color:var(--dim)}
+.reply{display:flex;gap:8px;margin-top:12px;align-items:flex-end}
+.reply textarea{flex:1;min-height:42px;max-height:140px;padding:10px 12px;border-radius:11px;background:var(--s2);border:1px solid transparent;outline:none;resize:none}
+.reply textarea:focus{border-color:var(--s3)}
+.send{width:42px;height:42px;border-radius:11px;background:var(--text);color:var(--bg);display:grid;place-items:center;flex:0 0 auto}
+.send svg{width:18px;height:18px}
+.acts{display:flex;gap:4px;margin-top:6px;margin-left:-6px}
+.others{margin:16px 12px;color:var(--dim);font-size:14px}
+.others > button{min-height:44px;font-weight:600;color:var(--dim);display:flex;align-items:center;gap:6px}
+.orow{display:flex;gap:10px;padding:10px 4px;border-top:1px solid var(--line);font-size:14px;cursor:pointer}
+.orow .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+
+/* ---------- agents ---------- */
+.agent{display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:64px;cursor:pointer}
+.agent:active,.agent.on{background:var(--s1)}
+.agent .mid{flex:1;min-width:0}
+.agent .nm{font-weight:650;display:flex;align-items:center;gap:8px}
+.agent .ln{color:var(--dim);font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent .rt{display:flex;flex-direction:column;align-items:flex-end;gap:6px;color:var(--faint);font-size:12px}
+.ask{width:9px;height:9px;border-radius:50%;background:var(--amber)}
+
+/* ---------- thread ---------- */
+.thread{display:flex;flex-direction:column;height:100%}
+.th{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:6px 12px 8px 4px;border-bottom:1px solid var(--line)}
+.th .back{width:44px;height:44px;display:grid;place-items:center;color:var(--dim)}
+.th .back svg{width:22px;height:22px}
+.th .nm{font-weight:700;font-size:16px}
+.th .st{font-size:12.5px;color:var(--dim);display:flex;gap:6px;align-items:center}
+.msgs{flex:1;min-height:0;overflow-y:auto;padding:10px 12px 14px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.day{text-align:center;color:var(--faint);font-size:12px;margin:14px 0 6px}
+.b{max-width:82%;margin:6px 0;display:flex;flex-direction:column}
+.b .lbl{font-size:12px;color:var(--dim);margin:0 4px 3px;font-weight:600}
+.b .bub{padding:9px 12px;border-radius:16px;background:var(--s2)}
+.b .tm{font-size:11px;color:var(--faint);margin:3px 6px 0}
+.b.in{align-self:flex-start}
+.b.out{align-self:flex-end;align-items:flex-end}
+.b.out .bub{color:#0b0d12}
+.b.out .bub .file{background:rgba(0,0,0,.08)} .b.out .bub .file .z,.b.out .bub .file svg{color:rgba(11,13,18,.6)}
+.msgs{display:flex;flex-direction:column}
+.aa{align-self:stretch;margin:6px 4px;padding:7px 10px;border-left:2px solid var(--s3);color:var(--dim);font-size:13.5px;cursor:pointer}
+.aa .hd{font-size:12px;color:var(--faint);font-weight:600}
+.aa .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.aa.open .t{display:block}
+.err{color:var(--red);font-size:12px;margin:3px 6px 0}
+.composer{flex:0 0 auto;display:flex;gap:8px;align-items:flex-end;padding:8px 10px;border-top:1px solid var(--line)}
+.composer textarea{flex:1;min-height:42px;max-height:160px;padding:10px 12px;border-radius:12px;background:var(--s2);border:1px solid transparent;outline:none;resize:none}
+.composer .clip{width:42px;height:42px;display:grid;place-items:center;color:var(--dim);flex:0 0 auto}
+.composer .clip svg{width:21px;height:21px}
+.pend{padding:0 12px 4px;font-size:13px;color:var(--dim);display:flex;flex-wrap:wrap;gap:6px}
+.pend span{background:var(--s2);border-radius:8px;padding:4px 8px}
+
+/* ---------- activity ---------- */
+.chips{display:flex;gap:8px;padding:6px 16px 8px}
+.chip{height:34px;padding:0 13px;border-radius:17px;background:var(--s1);color:var(--dim);font-size:13.5px;font-weight:600}
+.chip.on{background:var(--text);color:var(--bg)}
+.ev{padding:11px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.ev .hd{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--dim)}
+.ev .hd b{color:var(--text);font-weight:600}
+.ev .hd .tm{margin-left:auto;color:var(--faint);font-size:12px}
+.ev .t{margin-top:3px;font-size:14px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;word-break:break-word}
+
+/* ---------- sheets ---------- */
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+#sheet .panel{width:100%;max-width:520px;max-height:88dvh;overflow-y:auto;background:var(--s1);border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+#sheet h2{margin:0 0 4px;font-size:19px}
+#sheet .p{color:var(--dim);font-size:14px;margin:0 0 16px}
+.hold{position:relative;overflow:hidden;width:100%;height:58px;border-radius:14px;background:rgba(255,95,95,.14);color:var(--red);font-weight:700;font-size:16px;user-select:none;-webkit-user-select:none;touch-action:none}
+.hold .fill{position:absolute;inset:0;width:0;background:rgba(255,95,95,.35)}
+.hold span{position:relative}
+.hold.go .fill{width:100%;transition:width 1s linear}
+.row{display:flex;align-items:center;gap:10px;min-height:46px;border-bottom:1px solid var(--line);font-size:15px}
+.row:last-child{border-bottom:0}
+.row .r{margin-left:auto;color:var(--dim);font-size:13px}
+.pick{display:flex;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--line)}
+.pick input{width:20px;height:20px;accent-color:#e9ecf2}
+.qr{background:#fff;border-radius:14px;padding:12px;width:240px;margin:6px auto 10px}
+.qr svg{width:100%;height:auto}
+.field{width:100%;height:48px;padding:0 14px;border-radius:12px;background:var(--s2);border:1px solid var(--line);outline:none}
+.field:focus{border-color:var(--dim)}
+.sheetta{width:100%;min-height:96px;padding:12px;border-radius:12px;background:var(--s2);border:1px solid var(--line);outline:none;resize:vertical;margin-top:12px}
+
+/* ---------- login ---------- */
+#login{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;z-index:30}
+#login .box{width:100%;max-width:360px}
+#login h1{font-size:28px;margin:0 0 6px;letter-spacing:-.4px}
+#login .names{display:flex;flex-direction:column;gap:10px;margin:22px 0 10px}
+#login .names button{height:54px;border-radius:14px;background:var(--s1);display:flex;align-items:center;gap:12px;padding:0 14px;font-weight:600;font-size:16px}
+#login .names button.on{outline:2px solid var(--text)}
+#login form{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+#login .btn{height:50px;justify-content:center;font-size:16px}
+
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabh) + 16px + env(safe-area-inset-bottom));background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600;z-index:40;max-width:90vw}
+
+/* ---------- setup ---------- */
+.sec{margin:6px 12px 14px;border-radius:var(--r);background:var(--s1);overflow:hidden}
+.sec .hd{display:flex;align-items:center;gap:8px;padding:12px 14px 4px;font-size:12.5px;font-weight:600;color:var(--faint)}
+.sec .hd .act{margin-left:auto;color:var(--text);font-size:14px;min-height:36px;padding:0 4px}
+.sec .p{padding:4px 14px 12px;color:var(--dim);font-size:14px;margin:0}
+.srow{display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:56px;border-top:1px solid var(--line);cursor:pointer;width:100%;text-align:left}
+.srow:first-of-type{border-top:0}
+.srow .mid{flex:1;min-width:0}
+.srow .t{font-weight:600}
+.srow .s{color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow .r{color:var(--faint);font-size:12.5px;white-space:nowrap}
+.say{display:flex;align-items:center;gap:8px;margin:0 14px 14px;padding:10px 12px;border-radius:11px;background:var(--s2);font:14px ui-monospace,SFMono-Regular,Menlo,monospace}
+.say span{flex:1;min-width:0;overflow-wrap:anywhere}
+.say button{font:600 13px -apple-system,system-ui,sans-serif;color:var(--dim);min-height:32px;padding:0 4px}
+.okline{display:flex;align-items:center;gap:8px;padding:4px 14px 12px;font-size:14px}
+.okline .link{margin-left:auto}
+.sw{display:flex;align-items:center;gap:12px;min-height:52px;width:100%;text-align:left}
+.sw .mid{flex:1}
+.sw i{width:44px;height:26px;border-radius:13px;background:var(--s3);position:relative;flex:0 0 auto;transition:background .15s}
+.sw i::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--dim);transition:transform .15s,background .15s}
+.sw.on i{background:var(--green)} .sw.on i::after{transform:translateX(18px);background:#fff}
+label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
+.danger{color:var(--red)}
+.ticket{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s2);border-radius:10px;padding:10px;word-break:break-all;max-height:120px;overflow:auto}
+
+/* ---------- desktop ---------- */
+@media (min-width:900px){
+  nav#tabs{display:none}
+  header{border-bottom:1px solid var(--line)}
+  #rail{display:flex;flex-direction:column;width:200px;flex:0 0 200px;border-right:1px solid var(--line);padding:10px 8px}
+  #rail .nav{justify-content:flex-start;height:42px;padding:0 12px;border-radius:10px;font-size:14.5px}
+  #rail .nav.on{background:var(--s1)}
+  #rail .nav .count{margin-left:auto}
+  #view{flex:0 0 400px;border-right:1px solid var(--line)}
+  #pane{display:block;flex:1;min-width:0}
+  #pane .empty{padding-top:30vh}
+  main.full #view{flex:1;border-right:0}
+  main.full #pane{display:none}
+  main.full .sec,main.full .vh{max-width:720px}
+  .th{padding-left:16px}
+  #toast{bottom:24px}
+  .b{max-width:70%}
+}
+</style>
+</head>
+<body>
+<div id="login" class="hidden"><div class="box">
+  <h1>Starling</h1>
+  <div class="sub" id="lgSub">Who are you?</div>
+  <div class="names" id="lgNames"></div>
+  <form id="lgForm" class="hidden" onsubmit="return false">
+    <input class="field" id="lgTok" type="password" autocomplete="current-password" placeholder="Your token">
+    <button class="btn pri" id="lgGo" type="submit">Sign in</button>
+    <div class="sub" id="lgHelp"></div>
+  </form>
+</div></div>
+
+<div id="app" class="hidden">
+  <header>
+    <button class="me" data-act="account" id="meBtn"></button>
+    <span class="grow"></span>
+    <button class="stopbtn" id="stopBtn" data-act="stop"><i></i>Stop</button>
+  </header>
+  <div id="banner" class="hidden"><span id="bannerTxt"></span><button data-act="resume">Resume</button></div>
+  <main>
+    <aside id="rail">
+      <button class="nav" data-go="inbox">Inbox<span class="count hidden" data-n></span></button>
+      <button class="nav" data-go="agents">Agents</button>
+      <button class="nav" data-go="activity">Activity</button>
+      <button class="nav hidden" data-go="setup" data-admin>Setup</button>
+    </aside>
+    <div id="view"></div>
+    <div id="pane"></div>
+  </main>
+  <nav id="tabs">
+    <button data-go="inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/></svg>Inbox<span class="count hidden" data-n></span></button>
+    <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents</button>
+    <button data-go="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Activity</button>
+    <button data-go="setup" data-admin class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Setup</button>
+  </nav>
+</div>
+<div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
+<div id="toast" class="hidden"></div>
+<input type="file" id="filePick" class="hidden" multiple>
+
+<script>
+"use strict";
+// Through the phone relay the console lives under /m/<mesh>; on the laptop it's at /.
+const BASE = (location.pathname.match(/^\/m\/[0-9a-f]{32}/) || [''])[0];
+// Through the relay, ask for the laptop we signed in on (it holds owner-only sessions).
+const DEV_KEY = 'starling_dev';
+if (BASE) localStorage.setItem('starling_mesh', location.origin + BASE + '/');
+// ============ icons (inline SVG, no emoji) ============
+const IC = {
+  send:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  clip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>',
+  file:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></svg>',
+  down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  chev:'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>',
+};
+
+// ============ state ============
+let S = null;                    // last /api/state (meta)
+const M = new Map();             // id -> message
+let cursor = 0, sorted = [], dirty = true;
+let route = {v:'inbox'};
+const ui = {drafts:{}, files:{}, filter:'all', othersOpen:false, open:new Set(), pickName:null};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const local = a => String(a||'').split('@')[0];
+const devOf = a => String(a||'').split('@')[1] || '';
+const isHuman = a => (S?.humans||['me']).includes(local(a));
+const meName = () => S?.me?.name || '';
+const isMe = a => isHuman(a) && local(a) === meName();
+const title = n => n === 'me' ? 'Owner' : n.charAt(0).toUpperCase() + n.slice(1);
+const humanLabel = a => isMe(a) ? 'You' : title(local(a));
+const COLORS = ['#7aa2ff','#f59e8b','#6fd3b0','#d9a6ff','#f5c76b','#8fd0ff'];
+function colorOf(n){ if(n==='me') return '#aab2c4'; let h=0; for(const c of n) h=(h*31+c.charCodeAt(0))>>>0; return COLORS[h%COLORS.length]; }
+const avatar = (n, size) => `<span class="av" style="background:${colorOf(n)}${size?`;width:${size}px;height:${size}px;font-size:${Math.round(size*.42)}px`:''}">${esc(n==='me'?'O':n[0])}</span>`;
+// The legacy `me` inbox is shared: everyone sees messages "to anyone".
+function mine(){ return msgs().filter(m => isHuman(m.to) && !m.read && !isMe(m.from) && (isMe(m.to) || local(m.to)==='me')); }
+function othersWaiting(){ return msgs().filter(m => isHuman(m.to) && !m.read && !isMe(m.to) && local(m.to)!=='me' && !isMe(m.from)); }
+function msgs(){ if(dirty){ sorted=[...M.values()].sort((a,b)=>a.created_at-b.created_at || (a.id<b.id?-1:1)); dirty=false; } return sorted; }
+function agents(){ return S?.agents || []; }
+function agentByAddr(a){ return agents().find(x => x.address === a); }
+
+function ago(ms){ const s=Math.max(0,(Date.now()-ms)/1000); if(s<60) return 'now'; if(s<3600) return Math.floor(s/60)+'m'; if(s<86400) return Math.floor(s/3600)+'h'; return Math.floor(s/86400)+'d'; }
+function clock(ms){ return new Date(ms).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
+function dayLabel(ms){ const d=new Date(ms), t=new Date(); const y=new Date(); y.setDate(t.getDate()-1);
+  return d.toDateString()===t.toDateString()?'Today':d.toDateString()===y.toDateString()?'Yesterday':d.toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}); }
+function size(n){ n=n||0; return n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'; }
+function stateOf(a){ const st=(a?.status||''); if(/offline/.test(st)) return ['offline','Offline'];
+  if(/listening/.test(st)) return ['listening','Listening']; if(/online/.test(st)) return ['listening','Chat open']; if(/active|working/.test(st)) return ['working','Working']; return ['idle','Idle']; }
+
+// ============ api ============
+async function api(path, body){
+  const opts = {credentials:'same-origin', headers:{'X-Starling':'1'}};
+  const dev = BASE && localStorage.getItem(DEV_KEY); if (dev) opts.headers['X-Starling-Device'] = dev;
+  if (body !== undefined){ opts.method='POST'; opts.headers['Content-Type']='application/json'; opts.body=JSON.stringify(body); }
+  const r = await fetch(path, opts);
+  if (r.status === 401){ showLogin(); throw new Error('Signed out'); }
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r.json();
+}
+function toast(t){ const el=$('toast'); el.textContent=t; el.classList.remove('hidden'); clearTimeout(el._h); el._h=setTimeout(()=>el.classList.add('hidden'), 2600); }
+
+let polling = null, inflight = false;
+async function refresh(){
+  if (inflight) return; inflight = true;
+  try{
+    const r = await api(BASE+'/api/state?since='+cursor);
+    if (r.full) M.clear();
+    for (const m of r.messages){ M.set(m.id, m); }
+    if (r.messages.length || r.full) dirty = true;
+    cursor = r.cursor; S = r;
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    render();
+  }catch(e){} finally{ inflight = false; }
+}
+function startPolling(){ clearInterval(polling); polling = setInterval(()=>{ if(!document.hidden) refresh(); }, 2000); }
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) refresh(); });
+
+// ============ login ============
+async function showLogin(){
+  clearInterval(polling); cursor = 0; M.clear(); dirty = true;
+  $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+  let names = [];
+  try{ names = (await (await fetch(BASE+'/api/humans')).json()).humans; }catch{}
+  const list = names.map(n=>`<button data-name="${esc(n)}">${avatar(n)}${esc(title(n))}</button>`).join('') +
+    `<button data-name="">${avatar('me')}Owner token</button>`;
+  $('lgNames').innerHTML = list;
+  $('lgSub').textContent = names.length ? 'Who are you?' : 'Sign in with this laptop\'s owner token, or add people with starling human add <name>.';
+}
+$('lgNames').addEventListener('click', e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  ui.pickName = b.dataset.name;
+  [...$('lgNames').children].forEach(x=>x.classList.toggle('on', x===b));
+  $('lgForm').classList.remove('hidden');
+  $('lgHelp').innerHTML = ui.pickName ? `Paste the token from <code>starling human add ${esc(ui.pickName)}</code>. You only do this once on this phone.`
+    : 'On the laptop, run <code>starling token</code>.';
+  $('lgTok').value=''; $('lgTok').focus();
+});
+$('lgForm').addEventListener('submit', async ()=>{
+  const token = $('lgTok').value.trim(); if(!token) return;
+  try{ const r = await api(BASE+'/api/login', {name: ui.pickName || 'me', token}); if(r.device) localStorage.setItem(DEV_KEY, r.device); $('lgTok').value=''; await boot(); }
+  catch(e){ toast(e.message); }
+});
+
+// ============ routing ============
+function go(v, addr){ const h = v==='thread' ? '#/a/'+encodeURIComponent(addr) : '#/'+v; if(location.hash===h) onRoute(); else location.hash=h; }
+function onRoute(){
+  const h = location.hash;
+  const a = h.match(/^#\/a\/(.+)$/);
+  if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
+  else { const v=(h.match(/^#\/(\w+)/)||[])[1]; route={v:['inbox','agents','activity','setup'].includes(v)?v:'inbox'}; if(wide()) route.addr = paneAddr; }
+  mounted = null; render();
+}
+window.addEventListener('hashchange', onRoute);
+const wide = () => matchMedia('(min-width:900px)').matches;
+let mounted = null, paneMounted = null, paneAddr = null;
+
+// ============ render ============
+function render(){
+  if (!S) return;
+  const n = mine().length, me = meName();
+  $('meBtn').innerHTML = avatar(me) + esc(title(me));
+  document.title = (n?`(${n}) `:'') + 'Starling - ' + title(me);
+  document.querySelectorAll('[data-n]').forEach(el=>{ el.textContent=n; el.classList.toggle('hidden', !n); });
+  $('stopBtn').classList.toggle('hidden', !!S.paused);
+  $('banner').classList.toggle('hidden', !S.paused);
+  if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
+  const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
+  document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
+  document.querySelector('main').classList.toggle('full', route.v==='setup');
+  document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
+
+  // On wide screens the thread lives in the right pane; on phones it replaces the view.
+  const v = $('view'), pane = $('pane');
+  if (wide()){
+    if (route.v==='thread'){ paneAddr = route.addr; route = {v: route.from||'agents', addr: paneAddr}; history.replaceState(null,'','#/'+route.v); }
+    mountView(v, route.v);
+    if (paneAddr){ if(paneMounted!==paneAddr){ paneMounted=paneAddr; pane.innerHTML=''; mountThread(pane, paneAddr); } updateThread(pane, paneAddr); }
+    else if (paneMounted!=='none'){ paneMounted='none'; pane.innerHTML='<div class="empty">Choose an agent to see its conversation.</div>'; }
+  } else {
+    if (route.v==='thread'){ if(mounted!=='t:'+route.addr){ mounted='t:'+route.addr; v.innerHTML=''; mountThread(v, route.addr); } updateThread(v, route.addr); }
+    else mountView(v, route.v);
+    $('tabs').classList.toggle('hidden', route.v==='thread');
+  }
+}
+function mountView(v, name){
+  if (mounted!==name){ mounted=name; v.innerHTML=''; v.scrollTop=0; MOUNT[name](v); }
+  UPDATE[name](v);
+}
+window.addEventListener('resize', ()=>{ mounted=null; paneMounted=null; render(); });
+
+// Keyed list: reuses nodes, only re-renders the part that changed, never touches inputs.
+function sync(box, items, key, html, extra){
+  const old = new Map([...box.children].filter(c=>c.dataset.k).map(c=>[c.dataset.k, c]));
+  let prev = null;
+  for (const it of items){
+    const k = key(it); let el = old.get(k);
+    if (!el){ el=document.createElement('div'); el.dataset.k=k; const c=document.createElement('div'); c.className='c'; el.appendChild(c); if(extra) extra(el, it); }
+    old.delete(k);
+    const h = html(it); const c = el.firstChild;
+    if (el._h !== h){ el._h = h; c.innerHTML = h; }
+    if (el.className !== (it._cls||'')) el.className = it._cls||'';
+    const want = prev ? prev.nextSibling : box.firstChild;
+    if (want !== el) box.insertBefore(el, want);
+    prev = el;
+  }
+  for (const el of old.values()) el.remove();
+}
+function filesHtml(m){
+  return (m.attachments||[]).map((a,i)=>`<a class="file" href="${BASE}/api/file?id=${encodeURIComponent(m.id)}&idx=${i}" target="_blank" rel="noopener">${IC.file}<span class="n">${esc(a.name)}</span><span class="z">${size(a.size)}</span>${IC.down}</a>`).join('');
+}
+function autosize(t){ t.style.height='auto'; t.style.height=Math.min(t.scrollHeight, 160)+'px'; }
+
+const MOUNT = {}, UPDATE = {};
+
+// ---------- Inbox ----------
+MOUNT.inbox = v => { v.innerHTML = `<div class="vh"><h1>Inbox</h1></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you.</div><div class="others" id="ibOthers"></div>`; };
+// A hand-off from the other founder points (reply_to) at the agent's original question.
+function origin(m){ if(!isHuman(m.from) || !m.reply_to) return null; const o=M.get(m.reply_to); return o && !isHuman(o.from) ? o : null; }
+UPDATE.inbox = v => {
+  const list = mine().slice().reverse();
+  $('ibEmpty').classList.toggle('hidden', list.length>0);
+  sync($('ibList'), list.map(m=>Object.assign(m,{_cls:'card'})), m=>m.id, m=>{
+    const o = origin(m), src = o || m;
+    const who = isHuman(m.from) ? title(local(m.from)) : local(m.from);
+    const to = local(m.to)==='me' && meName()!=='me' ? '<span class="tag">to anyone</span>' : '';
+    return `<div class="top"><button class="who" data-act="open" data-a="${esc(src.from)}">${esc(who)}</button>${o?`<span class="tag">handed you a question from ${esc(local(o.from))}</span>`:to}<span class="meta">${ago(m.created_at)}</span></div>
+      ${m.body?`<div class="body txt">${esc(m.body)}</div>`:''}${filesHtml(m)}
+      ${o?`<div class="quote txt">${esc(o.body)}</div>${filesHtml(o)}`:''}`;
+  }, (el, m)=>{
+    const r=document.createElement('div');
+    const others = (S.humans||[]).filter(h=>h!=='me' && h!==meName());
+    r.innerHTML = `<div class="reply"><textarea rows="1" placeholder="Reply to ${esc(local((origin(m)||m).from))}"></textarea><button class="send" data-act="qreply" data-id="${esc(m.id)}" aria-label="Send">${IC.send}</button></div>
+      <div class="acts"><button class="link" data-act="done" data-id="${esc(m.id)}">Done</button>${others.map(h=>`<button class="link" data-act="handoff" data-id="${esc(m.id)}" data-h="${esc(h)}">Hand to ${esc(title(h))}</button>`).join('')}</div>`;
+    const ta = r.querySelector('textarea'); ta.value = ui.drafts['q'+m.id]||'';
+    ta.addEventListener('input', ()=>{ ui.drafts['q'+m.id]=ta.value; autosize(ta); });
+    el.appendChild(r);
+  });
+  // What's waiting on the other founder(s)
+  const ow = othersWaiting(), box = $('ibOthers');
+  const by = {}; for (const m of ow) (by[local(m.to)] ||= []).push(m);
+  const sig = ow.map(m=>m.id).join()+ui.othersOpen;
+  if (box._sig !== sig){ box._sig = sig;
+    box.innerHTML = Object.entries(by).map(([h, l])=>`<button data-act="others">${l.length} waiting for ${esc(title(h))} ${IC.chev}</button>` +
+      (ui.othersOpen ? l.slice().reverse().map(m=>`<div class="orow" data-act="open" data-a="${esc(m.from)}"><b>${esc(local(m.from))}</b><span class="t">${esc(m.body || (m.attachments||[]).map(a=>a.name).join(', '))}</span><span>${ago(m.created_at)}</span></div>`).join('') : '')).join('');
+  }
+};
+
+// ---------- Agents ----------
+MOUNT.agents = v => { v.innerHTML = `<div class="vh"><h1>Agents</h1><button class="act" data-act="newtask">New task</button></div><div id="agList"></div>`; };
+function lastOf(addr){ const l=msgs(); for(let i=l.length-1;i>=0;i--){ if(l[i].from===addr) return l[i]; } return null; }
+function asksMe(addr){ return mine().some(m=>m.from===addr); }
+function agentRowHtml(a){
+  const [k, word] = stateOf(a), last = lastOf(a.address);
+  const line = a.activity || (last && (last.body || (last.attachments||[]).map(x=>x.name).join(', '))) || a.description || word;
+  return `<span class="dot ${k}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(line)}</div></div>
+    <div class="rt">${last?ago(last.created_at):''}${asksMe(a.address)?'<span class="ask" title="Waiting on you"></span>':''}</div>`;
+}
+UPDATE.agents = v => {
+  const box = $('agList'); const items = [];
+  const devs = S.devices||[]; const order = devs.map(d=>d.name);
+  const groups = {}; for (const a of agents()) (groups[a.device] ||= []).push(a);
+  const names = Object.keys(groups).sort((x,y)=>order.indexOf(x)-order.indexOf(y));
+  for (const d of names){
+    const di = devs.find(x=>x.name===d);
+    items.push({k:'g:'+d, _cls:'grp', h:`${esc(d)}${di&&!di.online?' &middot; offline':''}`});
+    for (const a of groups[d]) items.push({k:a.address, _cls:'agent'+((wide()&&paneAddr===a.address)?' on':''), a, h:agentRowHtml(a)});
+  }
+  if (!items.length) items.push({k:'empty', _cls:'empty', h:'No agents yet. In any Claude Code chat, say <code>Join Starling as api</code>.'});
+  sync(box, items, i=>i.k, i=>i.h);
+};
+
+// ---------- Thread ----------
+function mountThread(v, addr){
+  v.innerHTML = `<div class="thread"><div class="th"><button class="back" data-act="back" aria-label="Back">${IC.back}</button>
+      <div><div class="nm">${esc(local(addr))}</div><div class="st" id="thSt"></div></div></div>
+    <div class="msgs" id="thMsgs"></div>
+    <div class="pend hidden" id="thPend"></div>
+    <div class="composer"><button class="clip" data-act="attach" aria-label="Attach a file">${IC.clip}</button>
+      <textarea id="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
+      <button class="send" data-act="tsend" aria-label="Send">${IC.send}</button></div></div>`;
+  if (wide()) v.querySelector('.back').classList.add('hidden');
+  const t = v.querySelector('#thText'); t.value = ui.drafts['t'+addr]||''; autosize(t);
+  t.addEventListener('input', ()=>{ ui.drafts['t'+addr]=t.value; autosize(t); });
+  t.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey && wide()){ e.preventDefault(); sendThread(); } });
+  v.querySelector('#thMsgs')._first = true;
+  renderPend();
+}
+function updateThread(v, addr){
+  const a = agentByAddr(addr), [k, word] = stateOf(a);
+  const st = v.querySelector('#thSt');
+  const sh = `<span class="dot ${k}"></span>${esc(word)}${a?' &middot; '+esc(a.device):''}${a?.activity?' &middot; '+esc(a.activity):''}`;
+  if (st._h!==sh){ st._h=sh; st.innerHTML=sh; }
+  const list = msgs().filter(m=>m.from===addr || m.to===addr);
+  const box = v.querySelector('#thMsgs');
+  const atBottom = box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const items = []; let lastDay = '';
+  for (const m of list){
+    const d = dayLabel(m.created_at); if (d!==lastDay){ lastDay=d; items.push({k:'d'+d, _cls:'day', h:esc(d)}); }
+    const human = isHuman(m.from) || isHuman(m.to);
+    if (!human){
+      const other = m.from===addr ? m.to : m.from;
+      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}</div><div class="t txt">${esc(m.body)}</div>${filesHtml(m)}`});
+      continue;
+    }
+    const out = isHuman(m.from), hn = local(out ? m.from : m.to);
+    const lbl = out ? (isMe(m.from) ? '' : title(hn)) : (local(m.to)==='me' || isMe(m.to) ? '' : 'to ' + title(hn));
+    const err = m.error && !m.delivered ? `<div class="err">${/^refused/.test(m.error)?esc(m.error):'Queued: laptop offline'}</div>` : '';
+    items.push({k:m.id, _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}</div>${err}`});
+  }
+  if (!items.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
+  sync(box, items, i=>i.k, i=>i.h);
+  if (atBottom){ box.scrollTop = box.scrollHeight; box._first = false; }
+}
+function threadAddr(){ return wide() ? paneAddr : route.addr; }
+function renderPend(){ const el=$('thPend'); if(!el) return; const f=ui.files[threadAddr()]||[]; el.classList.toggle('hidden', !f.length);
+  el.innerHTML = f.map(x=>`<span>${esc(x.name)} &middot; ${size(x.size)}</span>`).join('') + (f.length?'<button class="link" data-act="clearfiles">Remove</button>':''); }
+async function sendThread(){
+  const addr = threadAddr(), t = $('thText'), text = t.value.trim(), files = ui.files[addr]||[];
+  if (!text && !files.length) return;
+  // Replying in the thread answers this agent's open question to me (clears it from Inbox).
+  const q = mine().filter(m=>m.from===addr).pop();
+  t.value=''; ui.drafts['t'+addr]=''; autosize(t);
+  try{
+    if (files.length){ delete ui.files[addr]; renderPend();
+      for (let i=0;i<files.length;i++){ await upload(addr, files[i], i===0?text:''); }
+      if (q) await api(BASE+'/api/read', {ids:[q.id]});
+    } else {
+      const r = await api(BASE+'/api/send', {to:addr, text, reply_to: q?.id || null});
+      if (/^failed/.test(r.status)) toast(r.status); else if (/^queued/.test(r.status)) toast('Queued: that laptop is offline');
+    }
+    await refresh();
+  }catch(e){ t.value=text; ui.drafts['t'+addr]=text; toast(e.message); }
+}
+function upload(to, file, text){
+  return new Promise((ok, bad)=>{
+    const x = new XMLHttpRequest();
+    x.open('POST', `${BASE}/api/upload?to=${encodeURIComponent(to)}&name=${encodeURIComponent(file.name)}&text=${encodeURIComponent(text)}`);
+    x.setRequestHeader('X-Starling','1'); const dv = BASE && localStorage.getItem(DEV_KEY); if (dv) x.setRequestHeader('X-Starling-Device', dv);
+    x.upload.onprogress = e=>{ if(e.lengthComputable) toast(`Uploading ${file.name}: ${Math.round(e.loaded/e.total*100)}%`); };
+    x.onload = ()=> x.status<300 ? ok() : bad(new Error(x.responseText||'upload failed'));
+    x.onerror = ()=> bad(new Error('upload failed'));
+    x.send(file);
+  });
+}
+
+// ---------- Activity ----------
+MOUNT.activity = v => { v.innerHTML = `<div class="vh"><h1>Activity</h1></div><div class="chips">
+  <button class="chip" data-act="filter" data-f="all">All</button><button class="chip" data-act="filter" data-f="agents">Agents only</button><button class="chip" data-act="filter" data-f="files">Files</button></div><div id="acList"></div>`; };
+UPDATE.activity = v => {
+  v.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c.dataset.f===ui.filter));
+  let l = msgs();
+  if (ui.filter==='agents') l = l.filter(m=>!isHuman(m.from) && !isHuman(m.to));
+  if (ui.filter==='files') l = l.filter(m=>(m.attachments||[]).length);
+  l = l.slice(-250).reverse();
+  const items = l.map(m=>{
+    const nm = (a, to) => isHuman(a) ? esc(to && local(a)==='me' ? 'anyone' : humanLabel(a)) : esc(local(a));
+    const agent = !isHuman(m.from) ? m.from : m.to;
+    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}</span></div>${m.body?`<div class="t">${esc(m.body)}</div>`:''}${filesHtml(m)}`};
+  });
+  if (!items.length) items.push({k:'e', _cls:'empty', h: ui.filter==='files'?'No files yet.':'Nothing yet.'});
+  sync($('acList'), items, i=>i.k, i=>i.h);
+};
+
+// ---------- Setup (this laptop; owner only) ----------
+let SU = null, suAt = 0, suBusy = false;
+async function loadSetup(force){
+  if (suBusy || (!force && Date.now()-suAt < 4000)) return;
+  suBusy = true;
+  try{ SU = await api(BASE+'/api/admin', {method:'overview'}); suAt = Date.now(); if(route.v==='setup') UPDATE.setup($('view')); }
+  catch(e){ toast(e.message); } finally{ suBusy = false; }
+}
+function admin(method, params){ return api(BASE+'/api/admin', {method, params: params||{}}); }
+MOUNT.setup = v => { v.innerHTML = `<div class="vh"><h1>Setup</h1><span class="sub" id="suDev"></span></div>
+  <div class="sec"><div class="hd">Claude Code</div><div id="suClaude"></div></div>
+  <div class="sec"><div class="hd">Phone</div><div id="suPhone"></div></div>
+  <div class="sec"><div class="hd">Agents on this laptop<button class="act" data-act="su-agent-new">Add</button></div><div id="suAgents"></div></div>
+  <div class="sec"><div class="hd">People<button class="act" data-act="su-person-new">Add</button></div><div id="suPeople"></div></div>
+  <div class="sec"><div class="hd">Laptops<button class="act" data-act="su-laptop-new">Add</button></div><div id="suLaptops"></div></div>`;
+  loadSetup(true); };
+function sayBox(text){ return `<div class="say"><span>${esc(text)}</span><button data-act="copy" data-t="${esc(text)}">Copy</button></div>`; }
+function setHtml(el, h){ if(el && el._h!==h){ el._h=h; el.innerHTML=h; } }
+function chatLine(a){ if(a.session_open) return 'Chat open'; if(a.chat) return a.auto_wake ? 'Chat closed, wakes on messages' : 'Chat closed'; return a.auto_wake ? 'No chat, starts on messages' : 'No chat yet'; }
+UPDATE.setup = v => {
+  loadSetup(false);
+  if (!SU) return;
+  setHtml($('suDev'), esc(SU.device));
+  const c = SU.claude, ok = c.mcp && c.hooks;
+  setHtml($('suClaude'), ok
+    ? `<div class="okline"><span class="dot working"></span>Connected<button class="link" data-act="su-claude-off">Disconnect</button></div>
+       <p class="p">To put a chat on Starling, type this in it. Each chat becomes its own agent.</p>${sayBox('Join Starling as api')}`
+    : c.installed
+      ? `<p class="p">Connect once, and any Claude Code chat on this laptop can join Starling as its own agent.</p><div style="padding:0 14px 14px"><button class="btn pri" data-act="su-claude-on">Connect Claude Code</button></div>`
+      : `<p class="p">Claude Code isn't installed on this laptop. Install it, then come back and connect it.</p>`);
+  const rl = SU.relay||{};
+  setHtml($('suPhone'), rl.url
+    ? `<div class="okline"><span class="dot ${rl.connected?'working':'idle'}"></span>${rl.connected?'Phones can reach this mesh from anywhere':'Connecting to the relay...'}<button class="link" data-act="su-relay-off">Turn off</button></div>
+       ${sayBox(rl.phone_link)}<p class="p">To sign in a phone, tap your name at the top, then Sign in on another phone.</p>`
+    : `<p class="p">Turn on the phone relay to use Starling from your phone anywhere, without Tailscale. It runs on Cloudflare.</p><div style="padding:0 14px 14px"><button class="btn pri" data-act="su-relay-on">Turn on</button></div>`);
+  const ag = SU.agents||[];
+  setHtml($('suAgents'), ag.length ? ag.map(a=>`<button class="srow" data-act="su-agent" data-x="${esc(a.name)}"><span class="dot ${stateOf(a)[0]}"></span>
+      <div class="mid"><div class="t">${esc(a.name)}</div><div class="s">${esc(chatLine(a))} &middot; ${esc(shortDir(a.dir))}</div></div>${IC.chev}</button>`).join('')
+    : `<p class="p">None yet. Type <code>Join Starling as api</code> in a Claude Code chat, or add one here.</p>`);
+  const ppl = (SU.humans||[]).filter(h=>h!=='me').map(n=>({name:n}));
+  setHtml($('suPeople'), ppl.length ? ppl.map(h=>`<button class="srow" data-act="su-person" data-x="${esc(h.name)}">${avatar(h.name)}<div class="mid"><div class="t">${esc(title(h.name))}</div>${h.name===SU.laptop_human?'<div class="s">This laptop\'s owner</div>':''}</div>${IC.chev}</button>`).join('')
+    : `<p class="p">Only the owner so far. Add Yash and Madhvan so each gets their own inbox.</p>`);
+  const devs = S.devices||[];
+  setHtml($('suLaptops'), devs.map(d=>`<button class="srow" data-act="su-laptop" data-x="${esc(d.name)}"><span class="dot ${d.online?'working':'offline'}"></span><div class="mid"><div class="t">${esc(d.name)}</div></div><span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></button>`).join(''));
+};
+function shortDir(d){ const p=(d||'').split(/[\\/]/).filter(Boolean); return p.length>2 ? '.../'+p.slice(-2).join('/') : d; }
+function agentSheet(n){
+  const a = (SU.agents||[]).find(x=>x.name===n); if(!a) return;
+  sheet(`<h2>${esc(a.name)}</h2><div class="sub" style="margin-bottom:10px">${esc(a.dir)}</div>
+    <label class="fl">What it works on</label><input class="field" id="agDesc" value="${esc(a.description)}" placeholder="e.g. the API server">
+    <button class="sw ${a.auto_wake?'on':''}" id="agWake" style="margin-top:8px"><div class="mid"><div>Wake when the chat is closed</div><div class="sub">${a.chat?'Resumes this chat in the background to answer, then you can open it to see what it did.':'Starts Claude Code in its folder to answer.'}</div></div><i></i></button>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px"><button class="link danger" data-act="su-agent-rm" data-x="${esc(a.name)}">Remove agent</button>
+      <span><button class="link" data-act="close">Cancel</button> <button class="btn pri" data-act="su-agent-save" data-x="${esc(a.name)}">Save</button></span></div>`);
+  $('agWake').addEventListener('click', e=>{ e.currentTarget.classList.toggle('on'); });
+}
+function newAgentSheet(){
+  sheet(`<h2>Add an agent</h2><p class="p">Easiest: type <code>Join Starling as &lt;name&gt;</code> in a Claude Code chat. Or create one here for a folder.</p>
+    <label class="fl">Name</label><input class="field" id="naName" placeholder="api" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <label class="fl">Folder</label><input class="field" id="naDir" placeholder="~/code/api" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <label class="fl">What it works on</label><input class="field" id="naDesc" placeholder="optional">
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="su-agent-add">Add</button></div>`);
+  $('naName').focus();
+}
+function personQr(r, added){
+  const local = /^https?:\/\/(127\.|localhost)/.test(r.url);
+  sheet(`<h2>${added?'Added ':''}${esc(title(r.name))}</h2><p class="p">${esc(title(r.name))} scans this with their phone camera, or opens the link, to sign in. Works once, for 10 minutes.</p>
+    <div class="qr">${r.svg}</div>${sayBox(r.url)}
+    ${local?'<p class="p">This link only works on this laptop. Turn on the phone relay (Setup, Phone) so it works from anywhere.</p>':''}
+    <div style="text-align:right"><button class="btn" data-act="close">Done</button></div>`);
+}
+function personSheet(n){
+  sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">${avatar(n,44)}<h2>${esc(title(n))}</h2></div>
+    <button class="btn" data-act="su-person-link" data-x="${esc(n)}" style="width:100%;justify-content:center">Sign-in link for a phone or laptop</button>
+    <div style="display:flex;justify-content:space-between;margin-top:16px"><button class="link danger" data-act="su-person-rm" data-x="${esc(n)}">Remove</button><button class="link" data-act="close">Close</button></div>`);
+}
+async function laptopAddSheet(){
+  try{
+    const r = await admin('invite');
+    sheet(`<h2>Add a laptop</h2><p class="p">On the other laptop, run <code>starling setup</code>. In its console, open Setup, choose Join, and paste this code. It works once, for 10 minutes.</p>
+      <div class="ticket">${esc(r.ticket)}</div><div style="display:flex;justify-content:space-between;margin-top:12px"><button class="link" data-act="su-join">Join another mesh instead</button><button class="btn" data-act="copy" data-t="${esc(r.ticket)}">Copy code</button></div>`);
+  }catch(e){ toast(e.message); }
+}
+function joinSheet(){
+  sheet(`<h2>Join a mesh</h2><p class="p">On a laptop that is already set up, open Setup, Laptops, Add, and paste its code here.</p>
+    <textarea class="sheetta" id="jTicket" placeholder="Paste the code"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="su-join-go">Join</button></div>`);
+}
+function laptopSheet(n){
+  const d = (S.devices||[]).find(x=>x.name===n); if(!d) return;
+  sheet(`<h2>${esc(n)}</h2><p class="p">${d.is_self?'This laptop.':(d.online?'Online.':'Offline.')}</p>
+    ${d.is_self?'':`<p class="p">Removing it cuts it off from the mesh for good. It would need a new invite to come back.</p>`}
+    <div style="display:flex;justify-content:space-between;margin-top:8px">${d.is_self?'<span></span>':`<button class="link danger" data-act="su-laptop-rm" data-x="${esc(n)}">Remove laptop</button>`}<button class="link" data-act="close">Close</button></div>`);
+}
+// A destructive button asks once more on its own label before acting.
+function confirmTap(el){ if(el.dataset.armed) return true; el.dataset.armed='1'; el.textContent='Tap again to confirm'; setTimeout(()=>{ if(el.isConnected){ delete el.dataset.armed; } }, 4000); return false; }
+async function setupAction(act, el){
+  const n = el.dataset.x;
+  try{
+    switch(act){
+      case 'su-claude-on': el.disabled=true; await admin('claude_connect'); toast('Claude Code connected'); break;
+      case 'su-claude-off': if(!confirmTap(el)) return; await admin('claude_disconnect'); toast('Disconnected'); break;
+      case 'su-relay-on': el.disabled=true; await admin('relay_set', {url: SU.default_relay}); toast('Phone relay on'); break;
+      case 'su-relay-off': if(!confirmTap(el)) return; await admin('relay_set', {url: null}); toast('Phone relay off on this laptop'); break;
+      case 'su-agent': agentSheet(n); return;
+      case 'su-agent-new': newAgentSheet(); return;
+      case 'su-agent-add': {
+        const name=$('naName').value.trim().toLowerCase(), dir=$('naDir').value.trim(), description=$('naDesc').value.trim();
+        if(!name||!dir) return toast('Give it a name and a folder');
+        await admin('agent_add', {name, dir, description});
+        sheet(`<h2>Added ${esc(name)}</h2><p class="p">Open Claude Code in that folder and type this, so the chat becomes ${esc(name)}:</p>${sayBox('Join Starling as '+name)}<div style="text-align:right"><button class="btn" data-act="close">Done</button></div>`);
+        break; }
+      case 'su-agent-save': await admin('agent_set', {name:n, description:$('agDesc').value.trim(), auto_wake:$('agWake').classList.contains('on')}); closeSheet(); toast('Saved'); break;
+      case 'su-agent-rm': if(!confirmTap(el)) return; await admin('agent_rm', {name:n}); closeSheet(); toast('Removed '+n); break;
+      case 'su-person-new':
+        sheet(`<h2>Add a person</h2><p class="p">They get their own inbox, and agents can message them by name.</p><label class="fl">Name</label><input class="field" id="npName" placeholder="madhvan" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="su-person-add">Add</button></div>`);
+        $('npName').focus(); return;
+      case 'su-person-add': { const name=$('npName').value.trim().toLowerCase(); if(!name) return; personQr(await admin('human_add', {name, origin: location.origin}), true); break; }
+      case 'su-person': personSheet(n); return;
+      case 'su-person-link': personQr(await admin('human_link', {name:n, origin: location.origin}), false); return;
+      case 'su-person-rm': if(!confirmTap(el)) return; await admin('human_rm', {name:n}); closeSheet(); toast('Removed '+title(n)); break;
+      case 'su-laptop-new': laptopAddSheet(); return;
+      case 'su-laptop': laptopSheet(n); return;
+      case 'su-join': joinSheet(); return;
+      case 'su-join-go': { const t=$('jTicket').value.trim(); if(!t) return; el.disabled=true; await admin('join', {ticket:t}); closeSheet(); toast('Joined the mesh'); refresh(); break; }
+      case 'su-laptop-rm': if(!confirmTap(el)) return; await admin('revoke', {name:n}); closeSheet(); toast('Removed '+n); refresh(); break;
+    }
+  }catch(e){ toast(e.message); if(el) el.disabled=false; return; }
+  await loadSetup(true);
+}
+
+// ============ sheets ============
+function sheet(html){ $('sheetPanel').innerHTML = html; $('sheet').classList.remove('hidden'); }
+function closeSheet(){ $('sheet').classList.add('hidden'); $('sheetPanel').innerHTML=''; }
+$('sheet').addEventListener('click', e=>{ if(e.target.id==='sheet') closeSheet(); });
+// Enter in a one-line field submits the sheet.
+$('sheet').addEventListener('keydown', e=>{ if(e.key==='Enter' && e.target.matches('input.field')){ e.preventDefault(); $('sheetPanel').querySelector('.btn.pri')?.click(); } });
+
+function stopSheet(){
+  sheet(`<h2>Stop all agents</h2><p class="p">Agents on every laptop stop messaging each other and won't be started automatically. You can still message them, and resume any time.</p>
+    <button class="hold" id="hold"><div class="fill"></div><span>Hold to stop</span></button>
+    <div style="text-align:center;margin-top:10px"><button class="link" data-act="close">Cancel</button></div>`);
+  const h = $('hold'); let t = null;
+  const start = e=>{ e.preventDefault(); h.classList.add('go'); t = setTimeout(async ()=>{ t=null; closeSheet();
+      try{ await api(BASE+'/api/pause', {paused:true}); toast('All agents stopped'); refresh(); }catch(err){ toast(err.message); } }, 1000); };
+  const cancel = ()=>{ if(t){ clearTimeout(t); t=null; } h.classList.remove('go'); };
+  h.addEventListener('pointerdown', start); ['pointerup','pointerleave','pointercancel'].forEach(ev=>h.addEventListener(ev, cancel));
+  h.addEventListener('contextmenu', e=>e.preventDefault());
+}
+function accountSheet(){
+  const me = meName(), devs = S.devices||[];
+  sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">${avatar(me,44)}<div><h2>${esc(title(me))}</h2><div class="sub">Signed in on ${esc(S.device)}${S.me.owner?' with the owner token':''}</div></div></div>
+    <div id="qrBox"></div>
+    <button class="btn" data-act="qr" style="width:100%;justify-content:center;margin-bottom:14px">Sign in on another phone</button>
+    <div class="sub" style="margin-bottom:4px">Laptops</div>
+    ${devs.map(d=>`<div class="row"><span class="dot ${d.online?'working':'offline'}"></span>${esc(d.name)}<span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></div>`).join('')}
+    <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="logout">Sign out</button><button class="link" data-act="close">Close</button></div>`);
+}
+async function showQr(){
+  try{
+    const r = await api(BASE+'/api/signin-qr', {origin: location.origin + BASE});
+    const local = /^https?:\/\/(127\.|localhost)/.test(r.url);
+    $('qrBox').innerHTML = `<div class="qr">${r.svg}</div><p class="p" style="text-align:center">Scan with the iPhone camera to sign in as ${esc(title(r.name))}. Works once, for 10 minutes.${local?'<br>This link only works on this laptop. Turn on the phone relay to sign in phones from anywhere (Setup, Phone).':''}</p>`;
+    // The QR replaces itself, not its parent: drop the button.
+    document.querySelector('[data-act="qr"]')?.remove();
+  }catch(e){ toast(e.message); }
+}
+function newTaskSheet(){
+  const list = agents();
+  sheet(`<h2>New task</h2><p class="p">Send one message to the agents you pick.</p>
+    ${list.map(a=>`<label class="pick"><input type="checkbox" value="${esc(a.address)}"><span class="dot ${stateOf(a)[0]}"></span><span>${esc(local(a.address))} <span class="sub">${esc(a.device)}</span></span></label>`).join('')}
+    <textarea class="sheetta" id="ntText" placeholder="What should they do?"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="ntsend">Send</button></div>`);
+}
+async function sendNewTask(){
+  const to = [...document.querySelectorAll('#sheet input:checked')].map(b=>b.value), text = $('ntText').value.trim();
+  if (!to.length || !text) return toast('Pick at least one agent and write the task');
+  let ok = 0; const bad = [];
+  for (const a of to){ try{ const r = await api(BASE+'/api/send', {to:a, text}); if(/^failed/.test(r.status)) bad.push(local(a)); else ok++; }catch(e){ bad.push(local(a)); } }
+  closeSheet(); toast(bad.length ? `Sent to ${ok}; failed: ${bad.join(', ')}` : `Sent to ${ok} agent${ok>1?'s':''}`); refresh();
+}
+
+// ============ actions (one delegated handler) ============
+document.addEventListener('click', async e=>{
+  const g = e.target.closest('[data-go]'); if (g){ if(wide()){ paneAddr=null; paneMounted=null; } go(g.dataset.go); return; }
+  const el = e.target.closest('[data-act]');
+  if (!el){ const row = e.target.closest('.agent[data-k]'); if(row) openThread(row.dataset.k);
+    const aa = e.target.closest('.aa[data-k]'); if(aa && !e.target.closest('a')){ const id=aa.dataset.k; ui.open.has(id)?ui.open.delete(id):ui.open.add(id); aa.classList.toggle('open'); }
+    return; }
+  const act = el.dataset.act, id = el.dataset.id;
+  switch(act){
+    case 'open': if(!isHuman(el.dataset.a)) openThread(el.dataset.a); break;
+    case 'back': history.length>1 ? history.back() : go(route.from||'agents'); break;
+    case 'qreply': {
+      const card = el.closest('[data-k]'), ta = card.querySelector('textarea'), text = ta.value.trim(); if(!text) return ta.focus();
+      const m = M.get(id), src = origin(m) || m;
+      el.disabled = true;
+      try{ await api(BASE+'/api/send', {to: src.from, text, reply_to: src.id}); if(src!==m) await api(BASE+'/api/read',{ids:[m.id]});
+        delete ui.drafts['q'+id]; m.read = true; dirty = true; render(); toast('Sent to '+local(src.from)); refresh(); }
+      catch(err){ toast(err.message); } finally{ el.disabled=false; }
+      break; }
+    case 'done': { const m=M.get(id); try{ await api(BASE+'/api/read', {ids:[id]}); m.read=true; dirty=true; render(); }catch(err){ toast(err.message); } break; }
+    case 'handoff': {
+      const m = M.get(id), src = origin(m) || m, h = el.dataset.h;
+      const note = el.closest('[data-k]').querySelector('textarea').value.trim();
+      try{ await api(BASE+'/api/send', {to:h, text: note || `Can you take this one from ${local(src.from)}?`, reply_to: src.id});
+        await api(BASE+'/api/read', {ids:[m.id]}); delete ui.drafts['q'+id]; m.read=true; dirty=true; render(); toast('Handed to '+title(h)); refresh(); }
+      catch(err){ toast(err.message); }
+      break; }
+    case 'others': ui.othersOpen = !ui.othersOpen; render(); break;
+    case 'filter': ui.filter = el.dataset.f; render(); break;
+    case 'tsend': sendThread(); break;
+    case 'attach': { const p=$('filePick'); p.value=''; p.onchange=()=>{ const k=threadAddr(); ui.files[k]=(ui.files[k]||[]).concat([...p.files]); renderPend(); }; p.click(); break; }
+    case 'clearfiles': delete ui.files[threadAddr()]; renderPend(); break;
+    case 'stop': stopSheet(); break;
+    case 'resume': try{ await api(BASE+'/api/pause', {paused:false}); toast('Resumed'); refresh(); }catch(err){ toast(err.message); } break;
+    case 'account': accountSheet(); break;
+    case 'qr': showQr(); break;
+    case 'logout': await fetch(BASE+'/api/logout', {method:'POST', headers:{'X-Starling':'1'}}); closeSheet(); showLogin(); break;
+    case 'newtask': newTaskSheet(); break;
+    case 'ntsend': sendNewTask(); break;
+    case 'close': closeSheet(); break;
+    case 'copy': { const t=el.dataset.t; try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch{ toast('Select the text and copy it'); } break; }
+    default: if (act.startsWith('su-')) setupAction(act, el);
+  }
+});
+function openThread(addr){
+  if (wide()){ paneAddr = addr; render(); return; }
+  go('thread', addr);
+}
+
+// ============ boot ============
+async function boot(){
+  // One-time sign-in link: the code is in the fragment (never sent to the server); remove it at once.
+  const m = location.hash.match(/^#signin=([0-9a-f]+)(?:&d=([\w-]+))?$/);
+  if (m){ history.replaceState(null, '', location.pathname + '#/inbox');
+    if (m[2]) localStorage.setItem(DEV_KEY, m[2]); // the laptop that made this one-time code
+    try{ const r = await api(BASE+'/api/login', {code: m[1]}); if(r.device) localStorage.setItem(DEV_KEY, r.device); }catch(e){ toast(e.message); } }
+  onRoute();
+  cursor = 0; await refresh();
+  if (!S) return;
+  startPolling();
+}
+boot();
+</script>
+</body>
+</html>

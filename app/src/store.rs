@@ -1,0 +1,545 @@
+//! SQLite storage: members, agents, messages, outbox, invites, settings.
+
+use std::{path::Path, sync::Mutex};
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::proto::{AgentInfo, Attachment, Envelope, Human, Member, now_ms, split_addr};
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Store")
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct LocalAgent {
+    pub name: String,
+    pub token: String,
+    pub dir: String,
+    pub spawn: Option<String>,
+    pub description: String,
+    pub activity: String,
+    /// The Claude Code session this agent belongs to (per-chat agents), if any.
+    pub claude_session: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct StoredMsg {
+    #[serde(flatten)]
+    pub env: Envelope,
+    /// in | out | local
+    pub direction: String,
+    pub read: bool,
+    /// For outgoing remote messages: has the other device stored it?
+    pub delivered: bool,
+    pub error: Option<String>,
+    /// Last time this row changed here (unix ms): the console's refresh cursor.
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct RemoteAgent {
+    pub addr: String,
+    pub device: String,
+    pub name: String,
+    pub description: String,
+    pub status: String,
+    pub activity: String,
+    pub updated_at: i64,
+}
+
+pub struct OutboxRow {
+    pub id: String,
+    pub device_id: String,
+    pub frame: String,
+    pub attempts: i64,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS members (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+                added_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS agents (
+                name TEXT PRIMARY KEY, token TEXT NOT NULL, dir TEXT NOT NULL, spawn TEXT,
+                description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS remote_agents (
+                addr TEXT PRIMARY KEY, device_id TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL,
+                description TEXT NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS messages (
+                id TEXT PRIMARY KEY, env TEXT NOT NULL, from_addr TEXT NOT NULL, to_addr TEXT NOT NULL,
+                direction TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+                delivered INTEGER NOT NULL DEFAULT 0, error TEXT, created_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS messages_to ON messages(to_addr, read);
+            CREATE TABLE IF NOT EXISTS outbox (
+                id TEXT PRIMARY KEY, device_id TEXT NOT NULL, frame TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0, next_try INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS invites (secret TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS sessions (
+                hash TEXT PRIMARY KEY, human TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS humans (
+                name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, updated_at INTEGER NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0);
+            ",
+        )?;
+        // Columns added after v1 (existing databases are upgraded in place).
+        add_col(&conn, "agents", "activity", "TEXT NOT NULL DEFAULT ''")?;
+        add_col(&conn, "agents", "claude_session", "TEXT")?;
+        add_col(&conn, "sessions", "admin", "INTEGER NOT NULL DEFAULT 0")?;
+        add_col(&conn, "remote_agents", "activity", "TEXT NOT NULL DEFAULT ''")?;
+        if add_col(&conn, "messages", "updated_at", "INTEGER NOT NULL DEFAULT 0")? {
+            conn.execute("UPDATE messages SET updated_at=created_at", [])?;
+        }
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS messages_upd ON messages(updated_at);")?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().expect("store mutex poisoned")
+    }
+
+    // ---------- settings ----------
+    pub fn get(&self, k: &str) -> Result<Option<String>> {
+        Ok(self
+            .c()
+            .query_row("SELECT v FROM kv WHERE k=?1", [k], |r| r.get(0))
+            .optional()?)
+    }
+    pub fn set(&self, k: &str, v: &str) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO kv(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+            params![k, v],
+        )?;
+        Ok(())
+    }
+    pub fn del(&self, k: &str) -> Result<()> {
+        self.c().execute("DELETE FROM kv WHERE k=?1", [k])?;
+        Ok(())
+    }
+
+    // ---------- members ----------
+    pub fn members(&self) -> Result<Vec<Member>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT id,name,revoked FROM members ORDER BY added_at")?;
+        let rows = st.query_map([], |r| {
+            Ok(Member { id: r.get(0)?, name: r.get(1)?, revoked: r.get::<_, i64>(2)? != 0 })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    /// Merge a member into the list. Revocation is sticky: once revoked, always revoked.
+    pub fn upsert_member(&self, m: &Member) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO members(id,name,revoked,added_at) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, revoked=MAX(members.revoked, excluded.revoked)",
+            params![m.id, m.name, m.revoked as i64, now_ms()],
+        )?;
+        Ok(())
+    }
+    pub fn member_by_id(&self, id: &str) -> Result<Option<Member>> {
+        Ok(self
+            .c()
+            .query_row("SELECT id,name,revoked FROM members WHERE id=?1", [id], |r| {
+                Ok(Member { id: r.get(0)?, name: r.get(1)?, revoked: r.get::<_, i64>(2)? != 0 })
+            })
+            .optional()?)
+    }
+    pub fn member_by_name(&self, name: &str) -> Result<Option<Member>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT id,name,revoked FROM members WHERE name=?1 AND revoked=0",
+                [name],
+                |r| Ok(Member { id: r.get(0)?, name: r.get(1)?, revoked: r.get::<_, i64>(2)? != 0 }),
+            )
+            .optional()?)
+    }
+
+    // ---------- invites ----------
+    pub fn add_invite(&self, secret: &str, expires_at: i64) -> Result<()> {
+        self.c()
+            .execute("INSERT INTO invites(secret,expires_at) VALUES(?1,?2)", params![secret, expires_at])?;
+        Ok(())
+    }
+    /// Consume an invite: valid once, and only before it expires.
+    pub fn take_invite(&self, secret: &str) -> Result<bool> {
+        let c = self.c();
+        let exp: Option<i64> = c
+            .query_row("SELECT expires_at FROM invites WHERE secret=?1", [secret], |r| r.get(0))
+            .optional()?;
+        c.execute("DELETE FROM invites WHERE secret=?1 OR expires_at<?2", params![secret, now_ms()])?;
+        Ok(matches!(exp, Some(e) if e >= now_ms()))
+    }
+
+    // ---------- humans ----------
+    pub fn humans(&self) -> Result<Vec<Human>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT name,token_hash,updated_at,revoked FROM humans ORDER BY name")?;
+        let rows = st.query_map([], |r| {
+            Ok(Human { name: r.get(0)?, token_hash: r.get(1)?, updated_at: r.get(2)?, revoked: r.get::<_, i64>(3)? != 0 })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    pub fn human(&self, name: &str) -> Result<Option<Human>> {
+        Ok(self.humans()?.into_iter().find(|h| h.name == name))
+    }
+    /// Merge a human record: the newest update wins (ties: higher hash). Returns true if it changed.
+    pub fn merge_human(&self, h: &Human) -> Result<bool> {
+        let n = self.c().execute(
+            "INSERT INTO humans(name,token_hash,updated_at,revoked) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(name) DO UPDATE SET token_hash=excluded.token_hash, updated_at=excluded.updated_at,
+               revoked=excluded.revoked
+             WHERE excluded.updated_at > humans.updated_at
+                OR (excluded.updated_at = humans.updated_at AND excluded.token_hash > humans.token_hash)",
+            params![h.name, h.token_hash, h.updated_at, h.revoked as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    // ---------- console sessions (this device only) ----------
+    /// `admin`: the session may also set up this laptop (it was opened by the device owner).
+    pub fn add_session(&self, hash: &str, human: &str, admin: bool) -> Result<()> {
+        self.c().execute(
+            "INSERT OR REPLACE INTO sessions(hash,human,created_at,admin) VALUES(?1,?2,?3,?4)",
+            params![hash, human, now_ms(), admin as i64],
+        )?;
+        Ok(())
+    }
+    /// Sessions of named humans that every laptop should know (not owner/admin ones).
+    pub fn shared_sessions(&self) -> Result<Vec<(String, String, i64)>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT hash,human,created_at FROM sessions WHERE admin=0 AND human!='me' ORDER BY created_at DESC LIMIT 50")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    /// A session that another laptop created (never admin here).
+    pub fn put_remote_session(&self, hash: &str, human: &str, created_at: i64) -> Result<()> {
+        self.c().execute(
+            "INSERT OR IGNORE INTO sessions(hash,human,created_at,admin) VALUES(?1,?2,?3,0)",
+            params![hash, human, created_at],
+        )?;
+        Ok(())
+    }
+    /// (human, created_at, admin) for a session hash.
+    pub fn session(&self, hash: &str) -> Result<Option<(String, i64, bool)>> {
+        Ok(self
+            .c()
+            .query_row("SELECT human,created_at,admin FROM sessions WHERE hash=?1", [hash], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0))
+            })
+            .optional()?)
+    }
+    pub fn rm_session(&self, hash: &str) -> Result<()> {
+        self.c().execute("DELETE FROM sessions WHERE hash=?1", [hash])?;
+        Ok(())
+    }
+
+    // ---------- local agents ----------
+    pub fn add_agent(&self, a: &LocalAgent) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO agents(name,token,dir,spawn,description,activity,created_at) VALUES(?1,?2,?3,?4,?5,'',?6)",
+            params![a.name, a.token, a.dir, a.spawn, a.description, now_ms()],
+        )?;
+        Ok(())
+    }
+    pub fn rm_agent(&self, name: &str) -> Result<bool> {
+        Ok(self.c().execute("DELETE FROM agents WHERE name=?1", [name])? > 0)
+    }
+    pub fn set_agent_description(&self, name: &str, d: &str) -> Result<()> {
+        self.c().execute("UPDATE agents SET description=?2 WHERE name=?1", params![name, d])?;
+        Ok(())
+    }
+    pub fn set_agent_session(&self, name: &str, session: Option<&str>) -> Result<()> {
+        self.c().execute("UPDATE agents SET claude_session=?2 WHERE name=?1", params![name, session])?;
+        Ok(())
+    }
+    pub fn set_agent_spawn(&self, name: &str, spawn: Option<&str>) -> Result<()> {
+        self.c().execute("UPDATE agents SET spawn=?2 WHERE name=?1", params![name, spawn])?;
+        Ok(())
+    }
+    pub fn agent_by_session(&self, session: &str) -> Result<Option<LocalAgent>> {
+        Ok(self.agents()?.into_iter().find(|a| a.claude_session.as_deref() == Some(session)))
+    }
+    pub fn set_agent_activity(&self, name: &str, a: &str) -> Result<()> {
+        self.c().execute("UPDATE agents SET activity=?2 WHERE name=?1", params![name, a])?;
+        Ok(())
+    }
+    pub fn agents(&self) -> Result<Vec<LocalAgent>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT name,token,dir,spawn,description,activity,claude_session FROM agents ORDER BY name")?;
+        let rows = st.query_map([], |r| {
+            Ok(LocalAgent {
+                name: r.get(0)?,
+                token: r.get(1)?,
+                dir: r.get(2)?,
+                spawn: r.get(3)?,
+                description: r.get(4)?,
+                activity: r.get(5)?,
+                claude_session: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    pub fn agent(&self, name: &str) -> Result<Option<LocalAgent>> {
+        Ok(self.agents()?.into_iter().find(|a| a.name == name))
+    }
+    pub fn agent_by_token(&self, token: &str) -> Result<Option<LocalAgent>> {
+        Ok(self.agents()?.into_iter().find(|a| a.token == token))
+    }
+
+    // ---------- remote agents (directory) ----------
+    pub fn replace_remote_agents(&self, device_id: &str, device: &str, agents: &[AgentInfo]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM remote_agents WHERE device_id=?1", [device_id])?;
+        for a in agents {
+            tx.execute(
+                "INSERT OR REPLACE INTO remote_agents(addr,device_id,device,name,description,status,activity,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![format!("{}@{}", a.name, device), device_id, device, a.name, a.description, a.status, a.activity, now_ms()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn remote_agents(&self) -> Result<Vec<RemoteAgent>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT r.addr,r.device,r.name,r.description,r.status,r.updated_at,r.activity FROM remote_agents r
+             JOIN members m ON m.id=r.device_id AND m.revoked=0 ORDER BY r.addr",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(RemoteAgent {
+                addr: r.get(0)?,
+                device: r.get(1)?,
+                name: r.get(2)?,
+                description: r.get(3)?,
+                status: r.get(4)?,
+                updated_at: r.get(5)?,
+                activity: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // ---------- messages ----------
+    /// Insert a message. Returns false if it was already stored (duplicate delivery).
+    pub fn insert_msg(&self, env: &Envelope, direction: &str) -> Result<bool> {
+        let n = self.c().execute(
+            "INSERT OR IGNORE INTO messages(id,env,from_addr,to_addr,direction,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![env.id, serde_json::to_string(env)?, env.from, env.to, direction, env.created_at, now_ms()],
+        )?;
+        Ok(n > 0)
+    }
+    pub fn update_attachments(&self, id: &str, atts: &[Attachment]) -> Result<()> {
+        let c = self.c();
+        let env: Option<String> =
+            c.query_row("SELECT env FROM messages WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        if let Some(env) = env {
+            let mut env: Envelope = serde_json::from_str(&env)?;
+            env.attachments = atts.to_vec();
+            c.execute("UPDATE messages SET env=?2, updated_at=?3 WHERE id=?1", params![id, serde_json::to_string(&env)?, now_ms()])?;
+        }
+        Ok(())
+    }
+    pub fn mark_delivered(&self, id: &str) -> Result<()> {
+        self.c().execute("UPDATE messages SET delivered=1, error=NULL, updated_at=?2 WHERE id=?1", params![id, now_ms()])?;
+        Ok(())
+    }
+    pub fn mark_error(&self, id: &str, err: &str) -> Result<()> {
+        self.c().execute("UPDATE messages SET error=?2, updated_at=?3 WHERE id=?1 AND (error IS NOT ?2)", params![id, err, now_ms()])?;
+        Ok(())
+    }
+    pub fn mark_read(&self, ids: &[String]) -> Result<()> {
+        let c = self.c();
+        for id in ids {
+            c.execute("UPDATE messages SET read=1, updated_at=?2 WHERE id=?1 AND read=0", params![id, now_ms()])?;
+        }
+        Ok(())
+    }
+    pub fn get_msg(&self, id: &str) -> Result<Option<StoredMsg>> {
+        Ok(self.query_msgs("WHERE id=?1", params![id], 1)?.into_iter().next())
+    }
+    /// Messages addressed to `to` (a full address) that arrived here.
+    pub fn inbox(&self, to: &str, unread_only: bool, limit: usize) -> Result<Vec<StoredMsg>> {
+        let mut v = if unread_only {
+            self.query_msgs(
+                "WHERE to_addr=?1 AND direction IN ('in','local') AND read=0 ORDER BY created_at DESC",
+                params![to],
+                limit,
+            )?
+        } else {
+            self.query_msgs(
+                "WHERE to_addr=?1 AND direction IN ('in','local') ORDER BY created_at DESC",
+                params![to],
+                limit,
+            )?
+        };
+        v.reverse();
+        Ok(v)
+    }
+    pub fn unread_count(&self, to: &str) -> Result<i64> {
+        Ok(self.c().query_row(
+            "SELECT COUNT(*) FROM messages WHERE to_addr=?1 AND direction IN ('in','local') AND read=0",
+            [to],
+            |r| r.get(0),
+        )?)
+    }
+    /// Messages to a human (`name@<any device>`), whichever way they reached this device.
+    /// A human's inbox is mesh-wide: observe copies (`seen`) count too.
+    pub fn human_inbox(&self, name: &str, unread_only: bool, limit: usize) -> Result<Vec<StoredMsg>> {
+        let pat = format!("{name}@");
+        let clause = format!(
+            "WHERE substr(to_addr,1,?2)=?1 {} ORDER BY created_at DESC",
+            if unread_only { "AND read=0" } else { "" }
+        );
+        let mut v = self.query_msgs(&clause, params![pat, pat.len() as i64], limit)?;
+        v.reverse();
+        Ok(v)
+    }
+    pub fn human_unread(&self, name: &str) -> Result<i64> {
+        let pat = format!("{name}@");
+        Ok(self.c().query_row(
+            "SELECT COUNT(*) FROM messages WHERE substr(to_addr,1,?2)=?1 AND read=0",
+            params![pat, pat.len() as i64],
+            |r| r.get(0),
+        )?)
+    }
+    /// Mark read only those of `ids` that are addressed to a human (never an agent's inbox).
+    pub fn mark_read_human(&self, ids: &[String], is_human: impl Fn(&str) -> bool) -> Result<Vec<String>> {
+        let mut done = Vec::new();
+        for id in ids {
+            let to: Option<String> =
+                self.c().query_row("SELECT to_addr FROM messages WHERE id=?1", [id], |r| r.get(0)).optional()?;
+            if let Some(to) = to
+                && is_human(split_addr(&to).0)
+            {
+                self.mark_read(std::slice::from_ref(id))?;
+                done.push(id.clone());
+            }
+        }
+        Ok(done)
+    }
+    /// Messages created or changed at or after `since` (unix ms), oldest change first.
+    pub fn changed_since(&self, since: i64, limit: usize) -> Result<Vec<StoredMsg>> {
+        self.query_msgs("WHERE updated_at>=?1 ORDER BY updated_at", params![since], limit)
+    }
+    pub fn recent(&self, limit: usize) -> Result<Vec<StoredMsg>> {
+        let mut v = self.query_msgs("ORDER BY created_at DESC", params![], limit)?;
+        v.reverse();
+        Ok(v)
+    }
+    /// Incoming messages whose attachments still need downloading (resumed after restarts).
+    pub fn pending_downloads(&self) -> Result<Vec<StoredMsg>> {
+        Ok(self
+            .query_msgs("WHERE direction='in' AND env LIKE '%\"attachments\":[{%' ORDER BY created_at", params![], 10_000)?
+            .into_iter()
+            .filter(|m| {
+                m.env
+                    .attachments
+                    .iter()
+                    .any(|a| !matches!(a.status.as_deref(), Some("ready")) && !a.status.as_deref().unwrap_or("").starts_with("failed"))
+            })
+            .collect())
+    }
+    fn query_msgs(&self, clause: &str, p: impl rusqlite::Params, limit: usize) -> Result<Vec<StoredMsg>> {
+        let c = self.c();
+        let sql = format!("SELECT env,direction,read,delivered,error,updated_at FROM messages {clause} LIMIT {limit}");
+        let mut st = c.prepare(&sql)?;
+        let rows = st.query_map(p, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (env, direction, read, delivered, error, updated_at) = row?;
+            out.push(StoredMsg {
+                env: serde_json::from_str(&env)?,
+                direction,
+                read: read != 0,
+                delivered: delivered != 0,
+                error,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+    /// Agent messages sent by `from` in the last `window_ms`.
+    pub fn sent_since(&self, from: &str, window_ms: i64) -> Result<i64> {
+        Ok(self.c().query_row(
+            "SELECT COUNT(*) FROM messages WHERE from_addr=?1 AND created_at>?2",
+            params![from, now_ms() - window_ms],
+            |r| r.get(0),
+        )?)
+    }
+
+    // ---------- outbox ----------
+    pub fn enqueue(&self, id: &str, device_id: &str, frame: &str) -> Result<()> {
+        self.c().execute(
+            "INSERT OR IGNORE INTO outbox(id,device_id,frame,attempts,next_try) VALUES(?1,?2,?3,0,0)",
+            params![id, device_id, frame],
+        )?;
+        Ok(())
+    }
+    pub fn due(&self) -> Result<Vec<OutboxRow>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT id,device_id,frame,attempts FROM outbox WHERE next_try<=?1 ORDER BY rowid LIMIT 200",
+        )?;
+        let rows = st.query_map([now_ms()], |r| {
+            Ok(OutboxRow { id: r.get(0)?, device_id: r.get(1)?, frame: r.get(2)?, attempts: r.get(3)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    pub fn outbox_done(&self, id: &str) -> Result<()> {
+        self.c().execute("DELETE FROM outbox WHERE id=?1", [id])?;
+        Ok(())
+    }
+    pub fn outbox_retry(&self, id: &str, attempts: i64) -> Result<()> {
+        let backoff = (1000i64 << attempts.min(8)).min(300_000);
+        self.c().execute(
+            "UPDATE outbox SET attempts=?2, next_try=?3 WHERE id=?1",
+            params![id, attempts, now_ms() + backoff],
+        )?;
+        Ok(())
+    }
+    /// A device came online: retry its queued frames now.
+    pub fn outbox_wake(&self, device_id: &str) -> Result<()> {
+        self.c().execute("UPDATE outbox SET next_try=0 WHERE device_id=?1", [device_id])?;
+        Ok(())
+    }
+    pub fn outbox_len(&self) -> Result<i64> {
+        Ok(self.c().query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?)
+    }
+}
+
+/// Add a column if it doesn't exist yet. Returns true if it was added.
+fn add_col(c: &Connection, table: &str, col: &str, decl: &str) -> Result<bool> {
+    let exists: bool = c
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name=?1"))?
+        .exists([col])?;
+    if !exists {
+        c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl};"))?;
+    }
+    Ok(!exists)
+}

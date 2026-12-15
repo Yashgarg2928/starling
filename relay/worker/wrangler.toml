@@ -1,0 +1,15 @@
+# The Starling relay: one Durable Object per mesh. Laptops keep a WebSocket open to it;
+# phones (through the Pages site) send console requests, which it passes to a laptop.
+name = "starling-relay"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+# Reached only through the Pages site (its /m/ function binds this worker's Durable Object).
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "MESH"
+class_name = "Mesh"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mesh"]

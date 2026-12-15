@@ -1,0 +1,88 @@
+# Builds and tests Starling for every platform. On a version tag (v0.2.0 …) it also
+# publishes the binaries as a GitHub release, which scripts/install.sh and install.ps1 download.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14,         target: aarch64-apple-darwin,       name: starling-macos-arm64 }
+          - { os: macos-13,         target: x86_64-apple-darwin,        name: starling-macos-x86_64 }
+          # musl = one static binary that runs on any Linux: Ubuntu, Debian, Amazon Linux, …
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-musl,  name: starling-linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: starling-linux-arm64 }   # AWS Graviton, Raspberry Pi
+          - { os: windows-2022,     target: x86_64-pc-windows-msvc,     name: starling-windows-x86_64.exe }
+          - { os: windows-11-arm,   target: aarch64-pc-windows-msvc,    name: starling-windows-arm64.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: test
+        # Unit tests run on the native target of each runner.
+        if: "!contains(matrix.target, 'musl')"
+        run: cargo test --release --locked
+      - name: build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: smoke test
+        shell: bash
+        run: |
+          BIN=target/${{ matrix.target }}/release/starling
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          "$BIN" --version
+          H="$RUNNER_TEMP/sh"
+          "$BIN" --home "$H" init --name ci
+          "$BIN" --home "$H" daemon &
+          sleep 8
+          "$BIN" --home "$H" status
+          # Auto-start check: the "agent" just echoes its prompt back as the reply
+          # (as an argument on macOS/Linux, on stdin on Windows).
+          if [ "$RUNNER_OS" = Windows ]; then SPAWN='findstr /R ".*"'; else SPAWN='echo'; fi
+          "$BIN" --home "$H" agent add bot --dir "$RUNNER_TEMP" --spawn "$SPAWN"
+          "$BIN" --home "$H" agents
+          "$BIN" --home "$H" send bot@ci "hello from CI"
+          sleep 10
+          "$BIN" --home "$H" inbox | tee "$RUNNER_TEMP/inbox.txt"
+          grep -q "hello from CI" "$RUNNER_TEMP/inbox.txt"
+      - name: package
+        shell: bash
+        run: |
+          mkdir -p ../dist
+          BIN=target/${{ matrix.target }}/release/starling
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          cp "$BIN" "../dist/${{ matrix.name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

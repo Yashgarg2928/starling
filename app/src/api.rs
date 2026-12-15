@@ -1,0 +1,684 @@
+//! Local API: newline-delimited JSON over a Unix socket (mode 0600, same user only)
+//! on macOS/Linux, or a named pipe on Windows (local clients only).
+//!
+//! Every request carries a token:
+//! - the device owner token (CLI) acts as the default human `me` and may administer
+//!   the device (and act as any human with `"as"`),
+//! - a human token (console) acts as that named human (yash, madhvan, ...),
+//! - an agent token acts as that agent.
+//! The daemon sets `from` itself, so nobody can impersonate anyone.
+
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+
+use crate::{
+    daemon::Daemon,
+    paths::{Paths, new_token, write_private},
+    proto::*,
+    store::LocalAgent,
+};
+
+#[derive(Serialize, Deserialize)]
+pub struct Req {
+    pub token: String,
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+}
+
+#[derive(Clone)]
+pub enum Caller {
+    /// The device owner token: human `me`, plus device administration.
+    Owner,
+    /// A named human (console sign-in).
+    Human(String),
+    Agent(String),
+}
+
+impl Caller {
+    /// The human this caller acts as (None for agents).
+    pub fn human(&self) -> Option<&str> {
+        match self {
+            Caller::Owner => Some(DEFAULT_HUMAN),
+            Caller::Human(h) => Some(h),
+            Caller::Agent(_) => None,
+        }
+    }
+}
+
+/// Any local byte stream: a Unix socket or a Windows named pipe.
+pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
+#[cfg(unix)]
+pub async fn serve(d: Arc<Daemon>) -> Result<()> {
+    use tokio::net::UnixListener;
+    let sock = d.paths.socket();
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).with_context(|| format!("binding {}", sock.display()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
+    }
+    loop {
+        let (stream, _) = listener.accept().await?;
+        tokio::spawn(serve_conn(d.clone(), stream));
+    }
+}
+
+#[cfg(windows)]
+pub async fn serve(d: Arc<Daemon>) -> Result<()> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let name = d.paths.pipe_name();
+    // first_pipe_instance: fail instead of sharing the name with another process
+    // (e.g. a second daemon, or something squatting the name).
+    let mut server = ServerOptions::new()
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .create(&name)
+        .with_context(|| format!("creating {name} (is another Starling daemon already running?)"))?;
+    loop {
+        server.connect().await?;
+        let conn = server;
+        server = ServerOptions::new().reject_remote_clients(true).create(&name)?;
+        tokio::spawn(serve_conn(d.clone(), conn));
+    }
+}
+
+async fn serve_conn<S: Io + 'static>(d: Arc<Daemon>, stream: S) {
+    let (r, mut w) = tokio::io::split(stream);
+    let mut lines = BufReader::new(r).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let resp = match serde_json::from_str::<Req>(&line) {
+            Ok(req) => match handle(&d, req).await {
+                Ok(v) => json!({"ok": true, "result": v}),
+                Err(e) => json!({"ok": false, "error": format!("{e:#}")}),
+            },
+            Err(e) => json!({"ok": false, "error": format!("bad request: {e}")}),
+        };
+        let mut s = resp.to_string();
+        s.push('\n');
+        if w.write_all(s.as_bytes()).await.is_err() {
+            break;
+        }
+    }
+}
+
+pub fn auth(d: &Daemon, token: &str) -> Result<Caller> {
+    let owner = std::fs::read_to_string(d.paths.owner_token()).unwrap_or_default();
+    if !owner.trim().is_empty() && token == owner.trim() {
+        return Ok(Caller::Owner);
+    }
+    if let Some(h) = d.human_by_token(token) {
+        return Ok(Caller::Human(h));
+    }
+    if let Some(a) = d.store.agent_by_token(token)? {
+        return Ok(Caller::Agent(a.name));
+    }
+    bail!("invalid token")
+}
+
+fn s(p: &Value, k: &str) -> Option<String> {
+    p.get(k).and_then(|v| v.as_str()).map(|s| s.to_string())
+}
+
+fn owner_only(c: &Caller) -> Result<()> {
+    match c {
+        Caller::Owner => Ok(()),
+        _ => bail!("only the device owner (the CLI on that laptop) can do that"),
+    }
+}
+
+fn human_only(c: &Caller) -> Result<()> {
+    match c {
+        Caller::Agent(_) => bail!("only a human can do that"),
+        _ => Ok(()),
+    }
+}
+
+pub async fn handle(d: &Arc<Daemon>, req: Req) -> Result<Value> {
+    let caller = auth(d, &req.token)?;
+    dispatch(d, &caller, &req.method, &req.params).await
+}
+
+pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value) -> Result<Value> {
+    let (who, is_human) = match caller {
+        // The owner may act as a named human ("as"), e.g. `starling send --as yash`.
+        Caller::Owner => match s(p, "as").filter(|a| !a.is_empty()) {
+            Some(a) if d.is_human(&a) => (a, true),
+            Some(a) => bail!("no human named {a:?} (humans: {})", d.human_names().join(", ")),
+            None => (DEFAULT_HUMAN.to_string(), true),
+        },
+        Caller::Human(h) => (h.clone(), true),
+        Caller::Agent(a) => (a.clone(), false),
+    };
+    let my_addr = format!("{who}@{}", d.name);
+    if let Caller::Agent(a) = caller
+        && method != "heartbeat"
+    {
+        d.touch(a); // real activity (a heartbeat only means "session open")
+    }
+    Ok(match method {
+        "heartbeat" => {
+            let Caller::Agent(a) = caller else { bail!("only agents send heartbeats") };
+            d.heartbeat(a);
+            if let Some(pids) = p.get("pids").and_then(|v| v.as_array()) {
+                d.link_pids(pids.iter().filter_map(|v| v.as_u64()).map(|v| v as u32), Some(a), None);
+            }
+            json!("ok")
+        }
+        "leave" => {
+            let Caller::Agent(a) = caller else { bail!("only agents can leave") };
+            d.forget_online(a);
+            if p.get("remove").and_then(|v| v.as_bool()).unwrap_or(false) {
+                remove_agent(d, a).await?;
+                json!("removed: this agent no longer exists")
+            } else {
+                d.store.set_agent_session(a, None)?;
+                json!("left: the agent stays on the mesh (messages queue for it) but this chat is no longer attached")
+            }
+        }
+        "whoami" => json!({
+            "address": my_addr, "device": d.name, "device_id": d.id().to_string(),
+            "human": if is_human { Some(&who) } else { None },
+            "owner": matches!(caller, Caller::Owner),
+            "paused": d.paused.load(std::sync::atomic::Ordering::SeqCst),
+            "notice": AGENT_NOTICE,
+        }),
+        "list_agents" => {
+            let local: Vec<Value> = d
+                .store
+                .agents()?
+                .iter()
+                .map(|a| json!({"address": format!("{}@{}", a.name, d.name), "status": d.agent_status(a), "description": a.description, "activity": a.activity, "device": d.name}))
+                .collect();
+            let now = now_ms();
+            let remote: Vec<Value> = d
+                .store
+                .remote_agents()?
+                .iter()
+                .map(|r| {
+                    let stale = now - r.updated_at > 90_000;
+                    json!({"address": r.addr, "status": if stale { "device offline (messages will queue)".to_string() } else { r.status.clone() }, "description": r.description, "activity": r.activity, "device": r.device})
+                })
+                .collect();
+            // Humans are mesh-wide: send to the bare name ("yash"); `me` reaches whoever is around.
+            let humans: Vec<Value> = d
+                .human_names()
+                .into_iter()
+                .map(|h| json!({"name": h, "address": h, "note": if h == DEFAULT_HUMAN { "default human (any of the team)" } else { "" }}))
+                .collect();
+            let all: Vec<Value> = [local, remote].concat();
+            json!({"agents": all, "humans": humans})
+        }
+        "describe_self" => {
+            let Caller::Agent(a) = caller else { bail!("only agents have descriptions") };
+            d.store.set_agent_description(a, &s(p, "description").unwrap_or_default())?;
+            d.push_directory().await;
+            json!("ok")
+        }
+        "set_activity" => {
+            let Caller::Agent(a) = caller else { bail!("only agents have an activity") };
+            let text: String = s(p, "text").unwrap_or_default().trim().chars().take(200).collect();
+            d.store.set_agent_activity(a, &text)?;
+            d.push_directory().await;
+            json!("ok")
+        }
+        "send" => {
+            let to = s(p, "to").ok_or_else(|| anyhow!("missing 'to'"))?;
+            let text = s(p, "text").unwrap_or_default();
+            let files: Vec<PathBuf> = p
+                .get("files")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).map(PathBuf::from).collect())
+                .unwrap_or_default();
+            if text.is_empty() && files.is_empty() {
+                bail!("nothing to send: give 'text' and/or 'files'");
+            }
+            let m = d.send(&who, is_human, &to, &text, s(p, "reply_to"), files).await?;
+            let status = if m.delivered {
+                "delivered".to_string()
+            } else if let Some(e) = m.error.as_ref().filter(|e| e.starts_with("refused")) {
+                format!("failed: {e}")
+            } else {
+                "queued: the device isn't reachable right now; it will be delivered automatically when it is".to_string()
+            };
+            json!({"id": m.env.id, "to": m.env.to, "status": status})
+        }
+        "inbox" => {
+            let unread_only = p.get("unread_only").and_then(|v| v.as_bool()).unwrap_or(true);
+            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(20).min(200) as usize;
+            let mark = p.get("mark_read").and_then(|v| v.as_bool()).unwrap_or(true);
+            let msgs = if is_human { d.store.human_inbox(&who, unread_only, limit)? } else { d.store.inbox(&my_addr, unread_only, limit)? };
+            let ids: Vec<String> = msgs.iter().map(|m| m.env.id.clone()).collect();
+            if mark && is_human {
+                d.human_read(&ids).await?;
+            } else if mark {
+                d.store.mark_read(&ids)?;
+            }
+            let left = if is_human { d.store.human_unread(&who)? } else { d.store.unread_count(&my_addr)? };
+            json!({"messages": msgs, "unread_left": left})
+        }
+        "wait" => {
+            let timeout = p.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(300).min(3600);
+            // A listener id (from `starling hook --wait`): a newer listener for the same agent,
+            // or a new prompt in the chat, makes this one give up (one listener per chat).
+            let listener = s(p, "listener");
+            if let (Caller::Agent(a), Some(l)) = (caller, &listener) {
+                d.set_listener(a, l);
+            }
+            if let Caller::Agent(a) = caller {
+                d.adjust_waiting(a, 1);
+            }
+            let guard = match (caller, &listener) {
+                (Caller::Agent(a), Some(l)) => Some((a.as_str(), l.as_str())),
+                _ => None,
+            };
+            let res = wait_for(d, &my_addr, is_human.then_some(who.as_str()), Duration::from_secs(timeout), guard).await;
+            if let Caller::Agent(a) = caller {
+                d.adjust_waiting(a, -1);
+            }
+            let msgs = res?;
+            let ids: Vec<String> = msgs.iter().map(|m| m.env.id.clone()).collect();
+            if is_human { d.human_read(&ids).await? } else { d.store.mark_read(&ids)? }
+            let superseded = guard.is_some_and(|(a, l)| !d.listener_is(a, l));
+            json!({"messages": msgs, "timed_out": msgs.is_empty(), "superseded": superseded})
+        }
+        "listen_reset" => {
+            let Caller::Agent(a) = caller else { bail!("agents only") };
+            d.set_listener(a, &crate::paths::new_token());
+            json!("ok")
+        }
+        "message" => {
+            let id = s(p, "id").ok_or_else(|| anyhow!("missing id"))?;
+            json!(d.store.get_msg(&id)?)
+        }
+        // ---------- humans (owner or named human) ----------
+        "read" => {
+            human_only(caller)?;
+            let ids: Vec<String> = p
+                .get("ids")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            d.human_read(&ids).await?;
+            json!("ok")
+        }
+        "pause" => {
+            human_only(caller)?;
+            let paused = p.get("paused").and_then(|v| v.as_bool()).unwrap_or(true);
+            let all = p.get("all").and_then(|v| v.as_bool()).unwrap_or(true);
+            d.set_paused(paused, all, Some(who.clone())).await?;
+            json!({"paused": paused, "all_devices": all})
+        }
+        "login_code" => {
+            // A human may make a sign-in code for themself; the owner for anyone.
+            human_only(caller)?;
+            let for_whom = match caller {
+                Caller::Owner => s(p, "name").unwrap_or(who.clone()),
+                _ => who.clone(),
+            };
+            if !d.is_human(&for_whom) {
+                bail!("no human named {for_whom:?}");
+            }
+            let admin = matches!(caller, Caller::Owner) && p.get("admin").and_then(|v| v.as_bool()).unwrap_or(false);
+            json!({"name": for_whom, "code": d.login_code(&for_whom, admin), "expires_in_minutes": 10})
+        }
+        "status" => {
+            human_only(caller)?;
+            json!({
+                "device": d.name, "device_id": d.id().to_string(),
+                "paused": d.paused.load(std::sync::atomic::Ordering::SeqCst),
+                "paused_by": d.store.get("paused_by")?,
+                "humans": d.human_names(),
+                "members": d.store.members()?, "outbox": d.store.outbox_len()?,
+                "console": std::env::var("STARLING_CONSOLE_BIND").ok().filter(|v| !v.is_empty()).or(d.store.get("console_bind")?).unwrap_or_else(|| crate::console::DEFAULT_BIND.into()),
+                "ntfy": d.store.get("ntfy_url")?.is_some(),
+                "laptop_human": d.store.get("laptop_human")?,
+            })
+        }
+        "recent" => {
+            human_only(caller)?;
+            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(100).min(1000) as usize;
+            json!(d.store.recent(limit)?)
+        }
+        "invite" => {
+            owner_only(caller)?;
+            json!({"ticket": d.create_invite()?, "expires_in_minutes": 10})
+        }
+        "join" => {
+            owner_only(caller)?;
+            let t = s(p, "ticket").ok_or_else(|| anyhow!("missing ticket"))?;
+            json!({"members": d.join(&t).await?})
+        }
+        "members" => {
+            owner_only(caller)?;
+            json!(d.store.members()?)
+        }
+        "revoke" => {
+            owner_only(caller)?;
+            d.revoke(&s(p, "name").ok_or_else(|| anyhow!("missing name"))?).await?;
+            json!("revoked")
+        }
+        // ---------- owner-only ----------
+        "human_add" | "human_token" => {
+            owner_only(caller)?;
+            let name = s(p, "name").ok_or_else(|| anyhow!("missing name"))?;
+            let token = d.human_set(&name, method == "human_add").await?;
+            json!({"name": name, "token": token})
+        }
+        "human_rm" => {
+            owner_only(caller)?;
+            d.human_rm(&s(p, "name").ok_or_else(|| anyhow!("missing name"))?).await?;
+            json!("removed")
+        }
+        "human_ls" => {
+            human_only(caller)?;
+            json!(d.human_names())
+        }
+        "agent_add" => {
+            owner_only(caller)?;
+            let name = s(p, "name").ok_or_else(|| anyhow!("missing name"))?;
+            let dir = s(p, "dir").ok_or_else(|| anyhow!("missing dir"))?;
+            let a = create_agent(d, &name, &dir, s(p, "spawn"), &s(p, "description").unwrap_or_default()).await?;
+            json!({"address": format!("{name}@{}", d.name), "dir": a.dir, "spawn": a.spawn})
+        }
+        "agent_rm" => {
+            owner_only(caller)?;
+            remove_agent(d, &s(p, "name").ok_or_else(|| anyhow!("missing name"))?).await?;
+            json!("removed")
+        }
+        // A Claude Code chat joins the mesh as its own agent (called by `starling mcp`,
+        // which runs as the same OS user and so may use the owner token).
+        "session_join" => {
+            owner_only(caller)?;
+            let name = s(p, "name").ok_or_else(|| anyhow!("missing name"))?.trim().to_lowercase();
+            let session = s(p, "session").filter(|x| !x.is_empty());
+            let desc = s(p, "description").unwrap_or_default();
+            let created;
+            let a = match d.store.agent(&name)? {
+                Some(a) => {
+                    let other_chat = a.claude_session.is_some() && a.claude_session != session;
+                    if d.session_open(&name) && (other_chat || session.is_none()) {
+                        bail!("{name} is already in use by another open chat. Pick another name, or close that chat first.");
+                    }
+                    created = false;
+                    a
+                }
+                None => {
+                    let dir = s(p, "dir").ok_or_else(|| anyhow!("missing dir"))?;
+                    created = true;
+                    create_agent(d, &name, &dir, None, &desc).await?
+                }
+            };
+            if !desc.is_empty() && !created {
+                d.store.set_agent_description(&name, &desc)?;
+            }
+            if session.is_some() {
+                d.store.set_agent_session(&name, session.as_deref())?;
+            }
+            d.heartbeat(&name);
+            if let Some(pids) = p.get("pids").and_then(|v| v.as_array()) {
+                d.link_pids(pids.iter().filter_map(|v| v.as_u64()).map(|v| v as u32), Some(&name), None);
+            }
+            d.push_directory().await;
+            json!({"name": name, "address": format!("{name}@{}", d.name), "token": a.token, "dir": a.dir, "created": created})
+        }
+        // Which agent / Claude session do these processes belong to? Used by `starling hook`
+        // and `starling mcp` to find each other (they share the Claude Code process).
+        "session_resolve" => {
+            owner_only(caller)?;
+            let pids: Vec<u32> = p.get("pids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u32).collect()).unwrap_or_default();
+            let session = s(p, "session").filter(|x| !x.is_empty());
+            if session.is_some() {
+                d.link_pids(pids.iter().copied(), None, session.as_deref());
+            }
+            let (pid_agent, pid_session) = d.resolve_pids(&pids);
+            let session = session.or(pid_session);
+            let agent = match session.as_deref().map(|x| d.store.agent_by_session(x)).transpose()?.flatten() {
+                Some(a) => Some(a.name),
+                None => pid_agent,
+            };
+            // A chat that joined before its session id was known: remember it now.
+            if let (Some(a), Some(sid)) = (&agent, &session)
+                && d.store.agent(a)?.is_some_and(|x| x.claude_session.is_none())
+            {
+                d.store.set_agent_session(a, Some(sid))?;
+            }
+            json!({"agent": agent, "session": session})
+        }
+        "agent_set" => {
+            owner_only(caller)?;
+            let name = s(p, "name").ok_or_else(|| anyhow!("missing name"))?;
+            let a = d.store.agent(&name)?.ok_or_else(|| anyhow!("no agent {name}"))?;
+            if let Some(desc) = s(p, "description") {
+                d.store.set_agent_description(&name, &desc)?;
+            }
+            if let Some(w) = p.get("auto_wake").and_then(|v| v.as_bool()) {
+                let spawn = if w { Some(wake_command(d, &a, s(p, "permission_mode").as_deref())?) } else { None };
+                d.store.set_agent_spawn(&name, spawn.as_deref())?;
+            }
+            d.push_directory().await;
+            json!("saved")
+        }
+        "local_agents" => {
+            owner_only(caller)?;
+            let v: Vec<Value> = d
+                .store
+                .agents()?
+                .iter()
+                .map(|a| json!({
+                    "name": a.name, "dir": a.dir, "description": a.description, "status": d.agent_status(a),
+                    "auto_wake": a.spawn.is_some(), "spawn": a.spawn, "chat": a.claude_session.is_some(),
+                    "session_open": d.session_open(&a.name),
+                }))
+                .collect();
+            json!(v)
+        }
+        "relay_set" => {
+            owner_only(caller)?;
+            d.set_relay(s(p, "url").filter(|u| !u.is_empty()).as_deref()).await?;
+            relay_status(d)
+        }
+        "relay_status" => {
+            human_only(caller)?;
+            relay_status(d)
+        }
+        "config_set" => {
+            owner_only(caller)?;
+            let k = s(p, "key").ok_or_else(|| anyhow!("missing key"))?;
+            if !["ntfy_url", "console_bind", "port", "claude_path", "laptop_human"].contains(&k.as_str()) {
+                bail!("unknown setting {k}: use ntfy_url, console_bind or port");
+            }
+            let value = s(p, "value").filter(|v| !v.is_empty());
+            if k == "port" && value.as_deref().is_some_and(|v| v.parse::<u16>().map(|n| n == 0).unwrap_or(true)) {
+                bail!("port must be a number from 1 to 65535");
+            }
+            match value {
+                Some(v) => d.store.set(&k, &v)?,
+                None => d.store.del(&k)?,
+            }
+            json!("saved (console_bind and port take effect after restarting the daemon)")
+        }
+        other => bail!("unknown method {other}"),
+    })
+}
+
+fn relay_status(d: &Daemon) -> Value {
+    json!({
+        "url": d.relay_config().map(|c| c.0),
+        "phone_link": d.relay_base().map(|b| format!("{b}/")),
+        "connected": d.relay_up.load(std::sync::atomic::Ordering::SeqCst),
+    })
+}
+
+/// Register a new agent on this device.
+pub async fn create_agent(d: &Arc<Daemon>, name: &str, dir: &str, spawn: Option<String>, description: &str) -> Result<LocalAgent> {
+    if !valid_name(name) || d.is_human(name) {
+        bail!("agent names: letters, digits, - and _ (max 40), and not a human's name ({})", d.human_names().join(", "));
+    }
+    let dir = match dir.trim().strip_prefix("~") {
+        Some(rest) => crate::paths::home_dir()?.join(rest.trim_start_matches(['/', '\\'])),
+        None => std::path::PathBuf::from(dir.trim()),
+    };
+    let dir = std::path::absolute(&dir)?;
+    if !dir.is_dir() {
+        bail!("{} is not a folder", dir.display());
+    }
+    let token = new_token();
+    let a = LocalAgent {
+        name: name.to_string(),
+        token: token.clone(),
+        dir: dir.display().to_string(),
+        spawn: spawn.filter(|s| !s.trim().is_empty()),
+        description: description.to_string(),
+        activity: String::new(),
+        claude_session: None,
+    };
+    d.store.add_agent(&a).map_err(|e| anyhow!("could not add agent (name taken?): {e}"))?;
+    write_private(&d.paths.agent_token(name), token.as_bytes())?;
+    d.push_directory().await;
+    Ok(a)
+}
+
+pub async fn remove_agent(d: &Arc<Daemon>, name: &str) -> Result<()> {
+    if !d.store.rm_agent(name)? {
+        bail!("no agent {name}");
+    }
+    let _ = std::fs::remove_file(d.paths.agent_token(name));
+    d.forget_online(name);
+    d.push_directory().await;
+    Ok(())
+}
+
+/// The command that wakes an agent whose chat is closed: it resumes that exact Claude Code
+/// chat headlessly (`claude -p --resume`), or starts a fresh one if the agent has no chat.
+fn wake_command(d: &Daemon, a: &LocalAgent, mode: Option<&str>) -> Result<String> {
+    let mode = mode.unwrap_or("acceptEdits");
+    if !["default", "acceptEdits", "auto", "bypassPermissions", "plan", "dontAsk"].contains(&mode) {
+        bail!("unknown permission mode {mode}");
+    }
+    let claude = d.store.get("claude_path")?.unwrap_or_else(|| "claude".into());
+    let claude = if claude.contains(' ') { format!("\"{claude}\"") } else { claude };
+    // Unix: the prompt is in $STARLING_PROMPT, and --resume is added only once a chat has
+    // joined (so an agent created before its chat still wakes the right chat later).
+    // Windows: the prompt arrives on stdin.
+    Ok(if cfg!(windows) {
+        let resume = if a.claude_session.is_some() { " --resume %STARLING_SESSION%" } else { "" };
+        format!("{claude} -p{resume} --permission-mode {mode}")
+    } else {
+        format!("{claude} -p \"$STARLING_PROMPT\" ${{STARLING_SESSION:+--resume \"$STARLING_SESSION\"}} --permission-mode {mode}")
+    })
+}
+
+async fn wait_for(
+    d: &Daemon,
+    addr: &str,
+    human: Option<&str>,
+    timeout: Duration,
+    listener: Option<(&str, &str)>,
+) -> Result<Vec<crate::store::StoredMsg>> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if let Some((a, l)) = listener
+            && !d.listener_is(a, l)
+        {
+            return Ok(vec![]);
+        }
+        let notified = d.new_msg.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let msgs = match human {
+            Some(h) => d.store.human_inbox(h, true, 20)?,
+            None => d.store.inbox(addr, true, 20)?,
+        };
+        if !msgs.is_empty() {
+            return Ok(msgs);
+        }
+        tokio::select! {
+            _ = &mut notified => {}
+            _ = tokio::time::sleep_until(deadline) => return Ok(vec![]),
+            // Re-check periodically in case a notification was missed.
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Client side (CLI, MCP shim, hooks)
+// ----------------------------------------------------------------------
+
+pub struct Client {
+    stream: BufReader<Box<dyn Io>>,
+    token: String,
+}
+
+impl Client {
+    pub async fn connect(paths: &Paths, token: String) -> Result<Self> {
+        let stream = open_local(paths)
+            .await
+            .with_context(|| "can't reach the Starling daemon. Is it running? Start it with `starling daemon` (or `starling service install`)")?;
+        Ok(Self { stream: BufReader::new(stream), token })
+    }
+
+    pub async fn owner(paths: &Paths) -> Result<Self> {
+        let token = std::fs::read_to_string(paths.owner_token())
+            .context("no owner token: run `starling init` first")?
+            .trim()
+            .to_string();
+        Self::connect(paths, token).await
+    }
+
+    pub async fn agent(paths: &Paths, name: &str) -> Result<Self> {
+        let token = std::fs::read_to_string(paths.agent_token(name))
+            .with_context(|| format!("no agent named {name:?} on this device (create it with `starling agent add {name} --dir <folder>`)"))?
+            .trim()
+            .to_string();
+        Self::connect(paths, token).await
+    }
+
+    pub async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let req = Req { token: self.token.clone(), method: method.into(), params };
+        let mut line = serde_json::to_string(&req)?;
+        line.push('\n');
+        self.stream.get_mut().write_all(line.as_bytes()).await?;
+        let mut resp = String::new();
+        self.stream.read_line(&mut resp).await?;
+        if resp.is_empty() {
+            bail!("daemon closed the connection");
+        }
+        let v: Value = serde_json::from_str(&resp)?;
+        if v["ok"].as_bool() == Some(true) {
+            Ok(v["result"].clone())
+        } else {
+            bail!("{}", v["error"].as_str().unwrap_or("unknown error"))
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn open_local(paths: &Paths) -> Result<Box<dyn Io>> {
+    Ok(Box::new(tokio::net::UnixStream::connect(paths.socket()).await?))
+}
+
+#[cfg(windows)]
+async fn open_local(paths: &Paths) -> Result<Box<dyn Io>> {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let name = paths.pipe_name();
+    // All pipe instances can be momentarily busy; retry briefly.
+    for _ in 0..50 {
+        match ClientOptions::new().open(&name) {
+            Ok(c) => return Ok(Box::new(c)),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                tokio::time::sleep(Duration::from_millis(50)).await
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("the daemon's pipe stayed busy")
+}

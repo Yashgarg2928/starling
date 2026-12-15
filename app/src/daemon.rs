@@ -1,0 +1,1299 @@
+//! The Starling daemon: one per device.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, anyhow, bail};
+use iroh::{
+    Endpoint, EndpointId, SecretKey,
+    endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, presets},
+    protocol::{AcceptError, ProtocolHandler, Router},
+};
+use iroh_blobs::{
+    BlobFormat, BlobsProtocol, Hash,
+    api::blobs::{AddPathOptions, ImportMode},
+    store::fs::FsStore,
+};
+use tokio::sync::Notify;
+use tracing::{info, warn};
+
+use crate::{
+    paths::Paths,
+    proto::*,
+    store::{LocalAgent, Store, StoredMsg},
+};
+
+pub struct Daemon {
+    pub paths: Paths,
+    pub store: Arc<Store>,
+    pub endpoint: Endpoint,
+    pub blobs: FsStore,
+    pub name: String,
+    pub paused: AtomicBool,
+    /// Woken whenever a message is delivered locally (for wait_for_message).
+    pub new_msg: Notify,
+    /// The phone relay's settings changed: reconnect.
+    pub relay_changed: Notify,
+    /// Connected to the phone relay right now.
+    pub relay_up: std::sync::atomic::AtomicBool,
+    conns: tokio::sync::Mutex<HashMap<EndpointId, Connection>>,
+    /// Last time each local agent talked to the daemon.
+    last_seen: Mutex<HashMap<String, Instant>>,
+    /// The current `hook --wait` listener of each agent (older ones give up).
+    listeners: Mutex<HashMap<String, String>>,
+    /// Last heartbeat from an open Claude Code session for each agent (the session is open).
+    online: Mutex<HashMap<String, Instant>>,
+    /// Agents currently blocked in wait_for_message.
+    waiting: Mutex<HashMap<String, usize>>,
+    /// Agents with a spawned headless run in progress.
+    spawning: Mutex<HashSet<String>>,
+    downloading: Mutex<HashSet<String>>,
+    /// Last time we heard from (or successfully reached) each peer device, unix ms.
+    peer_seen: Mutex<HashMap<String, i64>>,
+    http: reqwest::Client,
+    router: Mutex<Option<Router>>,
+    /// Wake-up requests (agent, message). Decoupled through a queue so that
+    /// "deliver → spawn agent → agent replies → deliver" isn't one recursive future.
+    wake_tx: tokio::sync::mpsc::UnboundedSender<(String, Envelope)>,
+    /// One-time console sign-in codes: code -> (human, admin, expires_at ms). In memory only.
+    login_codes: Mutex<HashMap<String, (String, bool, i64)>>,
+    /// Process ids of Claude Code chats -> (agent, Claude session id). Lets `starling hook`
+    /// (knows the session id) and `starling mcp` (knows the agent) find each other: both run
+    /// under the same Claude Code process. In memory; refreshed by heartbeats and hooks.
+    pid_links: Mutex<HashMap<u32, (Option<String>, Option<String>, Instant)>>,
+    /// Files fetched on demand for the console (message id + index), to avoid parallel fetches.
+    fetching: tokio::sync::Mutex<()>,
+}
+
+impl Daemon {
+    pub async fn start(paths: Paths) -> Result<Arc<Self>> {
+        let store = Arc::new(Store::open(&paths.db())?);
+        let name = store
+            .get("device_name")?
+            .ok_or_else(|| anyhow!("not initialised: run `starling init --name <device-name>` first"))?;
+        let key = load_key(&paths.key())?;
+
+        let mut builder = Endpoint::builder(presets::N0)
+            .secret_key(key)
+            .alpns(vec![MSG_ALPN.to_vec(), PAIR_ALPN.to_vec(), iroh_blobs::ALPN.to_vec()])
+            .hooks(Gate { store: store.clone() });
+        // Optional fixed UDP port (`starling config port 7700`). Useful on servers: open that
+        // UDP port in the firewall / AWS security group so other devices can reach this one
+        // directly. Default: a random port (works everywhere, via hole punching or relay).
+        if let Some(port) = store.get("port")?.filter(|p| !p.is_empty()) {
+            let port: u16 = port.parse().with_context(|| format!("config port {port:?} is not a port number"))?;
+            builder = builder
+                .clear_ip_transports()
+                .bind_addr(std::net::SocketAddr::from(([0, 0, 0, 0], port)))
+                .map_err(|e| anyhow!("{e}"))?
+                .bind_addr_with_opts(
+                    std::net::SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port)),
+                    iroh::endpoint::BindOpts::default().set_is_required(false),
+                )
+                .map_err(|e| anyhow!("{e}"))?;
+            info!("using fixed UDP port {port}");
+        }
+        let endpoint = builder
+            .bind()
+            .await
+            .context("binding iroh endpoint")?;
+
+        // Make sure our own membership entry exists (first device, or after a restore).
+        store.upsert_member(&Member { id: endpoint.id().to_string(), name: name.clone(), revoked: false })?;
+
+        let blobs = FsStore::load(paths.blobs()).await.context("opening blob store")?;
+        let paused = store.get("paused")?.as_deref() == Some("1");
+
+        let (wake_tx, wake_rx) = tokio::sync::mpsc::unbounded_channel();
+        let d = Arc::new(Self {
+            wake_tx,
+            paths,
+            store,
+            endpoint: endpoint.clone(),
+            blobs: blobs.clone(),
+            name,
+            paused: AtomicBool::new(paused),
+            new_msg: Notify::new(),
+            relay_changed: Notify::new(),
+            relay_up: Default::default(),
+            conns: Default::default(),
+            last_seen: Default::default(),
+            online: Default::default(),
+            listeners: Default::default(),
+            waiting: Default::default(),
+            spawning: Default::default(),
+            downloading: Default::default(),
+            peer_seen: Default::default(),
+            http: reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?,
+            router: Mutex::new(None),
+            login_codes: Default::default(),
+            pid_links: Default::default(),
+            fetching: Default::default(),
+        });
+
+        let router = Router::builder(endpoint.clone())
+            .accept(MSG_ALPN, MsgHandler { d: Arc::downgrade(&d) })
+            .accept(PAIR_ALPN, PairHandler { d: Arc::downgrade(&d) })
+            .accept(iroh_blobs::ALPN, BlobsProtocol::new(&blobs, None))
+            .spawn();
+        *d.router.lock().unwrap() = Some(router);
+
+        if tokio::time::timeout(Duration::from_secs(15), endpoint.online()).await.is_err() {
+            warn!("not connected to a relay after 15s; continuing (LAN/direct paths may still work)");
+        }
+        info!("device {} id {}", d.name, endpoint.id());
+
+        // Background loops.
+        tokio::spawn(d.clone().outbox_loop());
+        tokio::spawn(d.clone().directory_loop());
+        tokio::spawn(d.clone().sync_loop());
+        tokio::spawn(d.clone().wake_loop(wake_rx));
+        for m in d.store.pending_downloads()? {
+            d.clone().start_downloads(m.env);
+        }
+        Ok(d)
+    }
+
+    pub async fn shutdown(&self) {
+        let router = self.router.lock().unwrap().take();
+        if let Some(r) = router {
+            r.shutdown().await.ok();
+        }
+        self.blobs.shutdown().await.ok();
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.endpoint.id()
+    }
+
+    // ------------------------------------------------------------------
+    // Humans
+    // ------------------------------------------------------------------
+
+    /// `me` (the owner token's identity) or a registered, non-revoked human.
+    pub fn is_human(&self, name: &str) -> bool {
+        name == DEFAULT_HUMAN || matches!(self.store.human(name), Ok(Some(h)) if !h.revoked)
+    }
+
+    /// Names of every human, `me` first.
+    pub fn human_names(&self) -> Vec<String> {
+        let mut v = vec![DEFAULT_HUMAN.to_string()];
+        v.extend(self.store.humans().unwrap_or_default().into_iter().filter(|h| !h.revoked).map(|h| h.name));
+        v
+    }
+
+    /// Create a human or give it a new token. Returns the token (shown once).
+    pub async fn human_set(&self, name: &str, must_be_new: bool) -> Result<String> {
+        if !valid_name(name) || name == DEFAULT_HUMAN {
+            bail!("human names: letters, digits, - and _ (max 40), and not 'me'");
+        }
+        let existing = self.store.human(name)?.filter(|h| !h.revoked);
+        if must_be_new && existing.is_some() {
+            bail!("{name} already exists. To give them a new token: starling human token {name}");
+        }
+        if !must_be_new && existing.is_none() {
+            bail!("no human named {name}");
+        }
+        if self.store.agent(name)?.is_some() || self.store.remote_agents()?.iter().any(|a| a.name == name) {
+            bail!("an agent is already called {name}: pick another name");
+        }
+        let token = crate::paths::new_token();
+        let h = Human { name: name.into(), token_hash: hash_token(&token), updated_at: self.next_human_ts(name)?, revoked: false };
+        self.store.merge_human(&h)?;
+        self.push_humans().await;
+        Ok(token)
+    }
+
+    pub async fn human_rm(&self, name: &str) -> Result<()> {
+        let Some(h) = self.store.human(name)?.filter(|h| !h.revoked) else { bail!("no human named {name}") };
+        let h = Human { revoked: true, updated_at: self.next_human_ts(name)?, ..h };
+        self.store.merge_human(&h)?;
+        self.push_humans().await;
+        Ok(())
+    }
+
+    /// A timestamp strictly newer than the current record, so this change wins everywhere.
+    fn next_human_ts(&self, name: &str) -> Result<i64> {
+        Ok(now_ms().max(self.store.human(name)?.map(|h| h.updated_at + 1).unwrap_or(0)))
+    }
+
+    /// Which human a console/CLI token belongs to (None for owner/agent/unknown tokens).
+    pub fn human_by_token(&self, token: &str) -> Option<String> {
+        if token.trim().is_empty() {
+            return None;
+        }
+        let hash = hash_token(token);
+        self.store.humans().ok()?.into_iter().find(|h| !h.revoked && h.token_hash == hash).map(|h| h.name)
+    }
+
+    async fn push_humans(&self) {
+        if let Ok(humans) = self.store.humans() {
+            self.broadcast(Frame::Humans { humans }).await;
+        }
+        if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
+            self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
+        }
+        // Phone sessions, so a laptop that was asleep when someone signed in learns them.
+        if let Ok(list) = self.store.shared_sessions() {
+            for (hash, human, created_at) in list {
+                self.broadcast(Frame::Session { hash, human, created_at, revoked: false }).await;
+            }
+        }
+    }
+
+    /// (url, mesh id, secret, updated_at) of the phone relay, if this mesh uses one.
+    pub fn relay_config(&self) -> Option<(String, String, String, i64)> {
+        let g = |k| self.store.get(k).ok().flatten();
+        Some((g("relay_url")?, g("relay_mesh")?, g("relay_secret")?, g("relay_updated").and_then(|v| v.parse().ok()).unwrap_or(0)))
+    }
+
+    /// The phone link base, e.g. https://<your-relay>.pages.dev/m/<mesh>.
+    pub fn relay_base(&self) -> Option<String> {
+        self.relay_config().map(|(u, m, _, _)| format!("{}/m/{m}", u.trim_end_matches('/')))
+    }
+
+    /// Turn the relay on (new mesh id + secret unless the mesh has one) or off, for the whole mesh.
+    pub async fn set_relay(&self, url: Option<&str>) -> Result<()> {
+        let now = now_ms().to_string();
+        match url {
+            Some(u) => {
+                let u = u.trim().trim_end_matches('/');
+                if !u.starts_with("https://") && !u.starts_with("http://127.") && !u.starts_with("http://localhost") {
+                    bail!("the relay URL must start with https://");
+                }
+                if self.relay_config().is_none() {
+                    self.store.set("relay_mesh", &hex::encode(rand::random::<[u8; 16]>()))?;
+                    self.store.set("relay_secret", &hex::encode(rand::random::<[u8; 32]>()))?;
+                }
+                self.store.set("relay_url", u)?;
+                self.store.set("relay_updated", &now)?;
+                self.push_humans().await;
+            }
+            None => {
+                for k in ["relay_url", "relay_mesh", "relay_secret"] {
+                    self.store.del(k)?;
+                }
+                self.store.set("relay_updated", &now)?;
+                // Other laptops keep their copy; turning it off is per laptop.
+            }
+        }
+        self.relay_changed.notify_waiters();
+        Ok(())
+    }
+
+    /// Tell the other laptops about a phone sign-in (or sign-out).
+    pub async fn share_session(&self, hash: &str, human: &str, created_at: i64, revoked: bool) {
+        self.broadcast(Frame::Session { hash: hash.into(), human: human.into(), created_at, revoked }).await;
+    }
+
+    /// A one-time sign-in code (10 minutes, single use). Not a token.
+    /// `admin`: the console session may also set up this laptop (only the owner can ask).
+    pub fn login_code(&self, human: &str, admin: bool) -> String {
+        let code = hex::encode(rand::random::<[u8; 16]>());
+        let mut m = self.login_codes.lock().unwrap();
+        let now = now_ms();
+        m.retain(|_, (_, _, exp)| *exp > now);
+        m.insert(code.clone(), (human.to_string(), admin, now + 10 * 60 * 1000));
+        code
+    }
+
+    /// Exchange a one-time code: returns the human it was made for, and the admin flag.
+    pub fn take_login_code(&self, code: &str) -> Option<(String, bool)> {
+        let (h, admin, exp) = self.login_codes.lock().unwrap().remove(code)?;
+        (exp > now_ms() && self.is_human(&h)).then_some((h, admin))
+    }
+
+    pub fn link_pids(&self, pids: impl Iterator<Item = u32>, agent: Option<&str>, session: Option<&str>) {
+        let mut m = self.pid_links.lock().unwrap();
+        m.retain(|_, (_, _, t)| t.elapsed() < Duration::from_secs(24 * 3600));
+        for pid in pids.filter(|p| *p > 1) {
+            let e = m.entry(pid).or_insert((None, None, Instant::now()));
+            if agent.is_some() {
+                e.0 = agent.map(String::from);
+            }
+            if session.is_some() {
+                e.1 = session.map(String::from);
+            }
+            e.2 = Instant::now();
+        }
+    }
+
+    /// The first agent and session linked to any of these process ids (nearest first).
+    pub fn resolve_pids(&self, pids: &[u32]) -> (Option<String>, Option<String>) {
+        let m = self.pid_links.lock().unwrap();
+        let agent = pids.iter().find_map(|p| m.get(p).and_then(|e| e.0.clone()));
+        let session = pids.iter().find_map(|p| m.get(p).and_then(|e| e.1.clone()));
+        (agent, session)
+    }
+
+    /// Mark human-addressed messages read here and on every other device.
+    pub async fn human_read(&self, ids: &[String]) -> Result<()> {
+        let done = self.store.mark_read_human(ids, |n| self.is_human(n))?;
+        if !done.is_empty() {
+            self.broadcast(Frame::Read { ids: done }).await;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Agents: presence and status
+    // ------------------------------------------------------------------
+
+    pub fn touch(&self, agent: &str) {
+        self.last_seen.lock().unwrap().insert(agent.to_string(), Instant::now());
+    }
+
+    /// An open session says it's alive (doesn't count as activity).
+    pub fn heartbeat(&self, agent: &str) {
+        self.online.lock().unwrap().insert(agent.to_string(), Instant::now());
+    }
+
+    pub fn set_listener(&self, agent: &str, id: &str) {
+        self.listeners.lock().unwrap().insert(agent.to_string(), id.to_string());
+        self.new_msg.notify_waiters(); // wake older listeners so they notice and exit
+    }
+
+    pub fn listener_is(&self, agent: &str, id: &str) -> bool {
+        self.listeners.lock().unwrap().get(agent).map(|x| x == id).unwrap_or(true)
+    }
+
+    pub fn forget_online(&self, agent: &str) {
+        self.online.lock().unwrap().remove(agent);
+    }
+
+    /// Is a Claude Code session currently attached to this agent?
+    pub fn session_open(&self, agent: &str) -> bool {
+        self.online.lock().unwrap().get(agent).map(|t| t.elapsed() < Duration::from_secs(90)).unwrap_or(false)
+    }
+
+    pub fn adjust_waiting(&self, agent: &str, delta: i64) {
+        let mut w = self.waiting.lock().unwrap();
+        let e = w.entry(agent.to_string()).or_insert(0);
+        *e = (*e as i64 + delta).max(0) as usize;
+    }
+
+    pub fn agent_status(&self, a: &LocalAgent) -> String {
+        if self.waiting.lock().unwrap().get(&a.name).copied().unwrap_or(0) > 0 {
+            return "listening".into();
+        }
+        if self.spawning.lock().unwrap().contains(&a.name) {
+            return "working (spawned)".into();
+        }
+        let recent = self
+            .last_seen
+            .lock()
+            .unwrap()
+            .get(&a.name)
+            .map(|t| t.elapsed() < Duration::from_secs(120))
+            .unwrap_or(false);
+        if recent {
+            "active".into()
+        } else if self.session_open(&a.name) {
+            "online".into()
+        } else if a.spawn.is_some() {
+            "idle (auto-wake)".into()
+        } else {
+            "idle".into()
+        }
+    }
+
+    pub fn local_agent_infos(&self) -> Result<Vec<AgentInfo>> {
+        Ok(self
+            .store
+            .agents()?
+            .iter()
+            .map(|a| AgentInfo {
+                name: a.name.clone(),
+                description: a.description.clone(),
+                status: self.agent_status(a),
+                activity: a.activity.clone(),
+            })
+            .collect())
+    }
+
+    // ------------------------------------------------------------------
+    // Sending
+    // ------------------------------------------------------------------
+
+    /// Send a message from a local agent (or from the human, `me`).
+    pub async fn send(
+        self: &Arc<Self>,
+        from_agent: &str,
+        is_human: bool,
+        to: &str,
+        body: &str,
+        reply_to: Option<String>,
+        files: Vec<PathBuf>,
+    ) -> Result<StoredMsg> {
+        if body.len() > MAX_BODY {
+            bail!("message too long ({} bytes, max {}): send it as a file instead", body.len(), MAX_BODY);
+        }
+        let from = format!("{}@{}", from_agent, self.name);
+        if !is_human {
+            if self.paused.load(Ordering::SeqCst) {
+                bail!("Starling is paused by the human: agent messages are blocked until they resume it");
+            }
+            // Rate limit: 30 messages per minute per agent.
+            if self.store.sent_since(&from, 60_000)? >= 30 {
+                bail!("rate limit: max 30 messages per minute per agent");
+            }
+        }
+        let to = self.normalize(to)?;
+        let hops = match &reply_to {
+            Some(r) => self.store.get_msg(r)?.map(|m| m.env.hops + 1).unwrap_or(0),
+            None => 0,
+        };
+        if !is_human && hops > MAX_HOPS {
+            bail!("hop limit reached ({MAX_HOPS}): this reply chain is too long. Stop and ask the human.");
+        }
+
+        let mut attachments = Vec::new();
+        for f in files {
+            attachments.push(self.import_file(&f).await?);
+        }
+
+        let env = Envelope {
+            v: 1,
+            id: ulid::Ulid::generate().to_string(),
+            from,
+            to: to.clone(),
+            body: body.to_string(),
+            attachments,
+            reply_to,
+            hops: if is_human { 0 } else { hops },
+            trust: if is_human { "human".into() } else { "agent".into() },
+            created_at: now_ms(),
+        };
+        self.route(env).await
+    }
+
+    /// "agent" → "agent@thisdevice"; a human's bare name ("yash", "me") → "yash@thisdevice"
+    /// (humans' inboxes are mesh-wide, so delivering on this device reaches them everywhere).
+    /// Checks the device exists.
+    fn normalize(&self, to: &str) -> Result<String> {
+        let (agent, dev) = split_addr(to.trim());
+        let dev = dev.unwrap_or(&self.name);
+        if !valid_name(agent) || !valid_name(dev) {
+            bail!("bad address {to:?}: use agent@device, or a human's name (letters, digits, - and _)");
+        }
+        if dev != self.name && self.store.member_by_name(dev)?.is_none() {
+            bail!("unknown device {dev:?}. Known devices: {}", self.device_names()?.join(", "));
+        }
+        if dev == self.name && !self.is_human(agent) && self.store.agent(agent)?.is_none() {
+            bail!(
+                "no agent {agent:?} on this device, and no human by that name (humans: {}). Use list_agents to see who exists.",
+                self.human_names().join(", ")
+            );
+        }
+        Ok(format!("{agent}@{dev}"))
+    }
+
+    fn device_names(&self) -> Result<Vec<String>> {
+        Ok(self.store.members()?.into_iter().filter(|m| !m.revoked).map(|m| m.name).collect())
+    }
+
+    async fn route(self: &Arc<Self>, env: Envelope) -> Result<StoredMsg> {
+        let (_, dev) = split_addr(&env.to);
+        let dev = dev.unwrap_or(&self.name).to_string();
+        if dev == self.name {
+            self.store.insert_msg(&env, "local")?;
+            self.store.mark_delivered(&env.id)?;
+            self.clone().deliver_local(env.clone(), true).await;
+        } else {
+            let member = self.store.member_by_name(&dev)?.ok_or_else(|| anyhow!("unknown device {dev}"))?;
+            self.store.insert_msg(&env, "out")?;
+            let frame = serde_json::to_string(&Frame::Msg { env: env.clone() })?;
+            self.store.enqueue(&env.id, &member.id, &frame)?;
+            // Try right away (briefly) so the caller gets a real status;
+            // if it doesn't land in time, the outbox loop keeps retrying.
+            let _ = tokio::time::timeout(Duration::from_secs(8), self.flush_one(&env.id)).await;
+        }
+        // Give every other laptop a copy for the human's mesh-wide view.
+        let d = self.clone();
+        let obs = env.clone();
+        tokio::spawn(async move { d.observe(obs).await });
+        self.store.get_msg(&env.id)?.ok_or_else(|| anyhow!("message vanished"))
+    }
+
+    async fn observe(&self, env: Envelope) {
+        let (_, to_dev) = split_addr(&env.to);
+        let skip = to_dev.and_then(|d| self.store.member_by_name(d).ok().flatten()).map(|m| m.id);
+        let Ok(json) = serde_json::to_string(&Frame::Observe { env }) else { return };
+        let me = self.id().to_string();
+        let Ok(members) = self.store.members() else { return };
+        for m in members.into_iter().filter(|m| !m.revoked && m.id != me && Some(&m.id) != skip.as_ref()) {
+            let _ = tokio::time::timeout(Duration::from_secs(10), self.send_frame(&m.id, &json)).await;
+        }
+    }
+
+    pub fn peer_last_seen(&self, id: &str) -> Option<i64> {
+        self.peer_seen.lock().unwrap().get(id).copied()
+    }
+
+    fn mark_seen(&self, id: &str) {
+        self.peer_seen.lock().unwrap().insert(id.to_string(), now_ms());
+    }
+
+    /// Message is now stored on this device: hand it to its recipient.
+    async fn deliver_local(self: Arc<Self>, env: Envelope, local_sender: bool) {
+        let (agent, _) = split_addr(&env.to);
+        let agent = agent.to_string();
+        if !env.attachments.is_empty() {
+            if local_sender {
+                // Same device: the blob is already in our store; just export it.
+                let mut atts = env.attachments.clone();
+                for a in atts.iter_mut() {
+                    match self.export_attachment(&env, &agent, a).await {
+                        Ok(p) => {
+                            a.local_path = Some(p);
+                            a.status = Some("ready".into());
+                        }
+                        Err(e) => a.status = Some(format!("failed: {e:#}")),
+                    }
+                }
+                self.store.update_attachments(&env.id, &atts).ok();
+            } else {
+                self.clone().start_downloads(env.clone());
+            }
+        }
+        self.new_msg.notify_waiters();
+
+        if self.is_human(&agent) {
+            self.notify_human(&agent, &env).await;
+            return;
+        }
+        let _ = self.wake_tx.send((agent, env));
+    }
+
+    async fn wake_loop(self: Arc<Self>, mut rx: tokio::sync::mpsc::UnboundedReceiver<(String, Envelope)>) {
+        while let Some((agent, env)) = rx.recv().await {
+            self.maybe_spawn(&agent, &env).await;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Files
+    // ------------------------------------------------------------------
+
+    async fn import_file(&self, path: &Path) -> Result<Attachment> {
+        let path = std::path::absolute(path)?;
+        let meta = std::fs::metadata(&path).with_context(|| format!("reading {}", path.display()))?;
+        if !meta.is_file() {
+            bail!("{} is not a file (folders: zip them first for now)", path.display());
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("bad file name"))?
+            .to_string();
+        // TryReference: don't copy big files into the store if we can avoid it.
+        let tag = self
+            .blobs
+            .blobs()
+            .add_path_with_opts(AddPathOptions { path: path.clone(), format: BlobFormat::Raw, mode: ImportMode::TryReference })
+            .await?;
+        Ok(Attachment { hash: tag.hash.to_string(), name, size: meta.len(), local_path: None, status: None })
+    }
+
+    fn inbox_path(&self, agent: &str, msg_id: &str, name: &str) -> Result<PathBuf> {
+        // Never trust a remote-supplied name as a path, and make it valid on this OS.
+        let safe = crate::paths::safe_file_name(name);
+        let dir = self.paths.inbox().join(agent).join(msg_id);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir.join(safe))
+    }
+
+    async fn export_attachment(&self, env: &Envelope, agent: &str, a: &Attachment) -> Result<String> {
+        let hash: Hash = a.hash.parse()?;
+        let out = self.inbox_path(agent, &env.id, &a.name)?;
+        self.blobs.blobs().export(hash, &out).await?;
+        Ok(out.display().to_string())
+    }
+
+    /// Download a remote message's attachments from the sender's device, with retries.
+    fn start_downloads(self: Arc<Self>, env: Envelope) {
+        if !self.downloading.lock().unwrap().insert(env.id.clone()) {
+            return;
+        }
+        tokio::spawn(async move {
+            let (agent, _) = split_addr(&env.to);
+            let agent = agent.to_string();
+            let (_, from_dev) = split_addr(&env.from);
+            let sender = from_dev.and_then(|d| self.store.member_by_name(d).ok().flatten());
+            let mut atts = env.attachments.clone();
+            for i in 0..atts.len() {
+                if atts[i].status.as_deref() == Some("ready") {
+                    continue;
+                }
+                let Some(sender) = &sender else {
+                    atts[i].status = Some("failed: sender device unknown".into());
+                    continue;
+                };
+                let mut delay = Duration::from_secs(5);
+                for attempt in 0.. {
+                    atts[i].status = Some("downloading".into());
+                    self.store.update_attachments(&env.id, &atts).ok();
+                    match self.download(&sender.id, &atts[i]).await {
+                        Ok(()) => match self.export_attachment(&env, &agent, &atts[i]).await {
+                            Ok(p) => {
+                                atts[i].local_path = Some(p);
+                                atts[i].status = Some("ready".into());
+                                break;
+                            }
+                            Err(e) => {
+                                atts[i].status = Some(format!("failed: export: {e:#}"));
+                                break;
+                            }
+                        },
+                        Err(e) => {
+                            warn!("download {} attempt {attempt}: {e:#}", atts[i].name);
+                            atts[i].status = Some(format!("retrying: {e}"));
+                            self.store.update_attachments(&env.id, &atts).ok();
+                            tokio::time::sleep(delay).await;
+                            delay = (delay * 2).min(Duration::from_secs(600));
+                        }
+                    }
+                }
+            }
+            self.store.update_attachments(&env.id, &atts).ok();
+            self.downloading.lock().unwrap().remove(&env.id);
+            self.new_msg.notify_waiters();
+        });
+    }
+
+    /// A local copy of attachment `idx` of message `id`, for the console. Files already
+    /// delivered here are used as is; otherwise the blob is exported from this device's
+    /// store (we sent it) or fetched peer-to-peer from the sending device first.
+    pub async fn file_for_console(&self, id: &str, idx: usize) -> Result<(PathBuf, String)> {
+        let m = self.store.get_msg(id)?.ok_or_else(|| anyhow!("no such message"))?;
+        let a = m.env.attachments.get(idx).ok_or_else(|| anyhow!("no such file"))?.clone();
+        if let Some(p) = a.local_path.as_ref().map(PathBuf::from).filter(|p| p.is_file()) {
+            return Ok((p, a.name));
+        }
+        let out = self.paths.root.join("console-files").join(&m.env.id).join(crate::paths::safe_file_name(&a.name));
+        if out.is_file() {
+            return Ok((out, a.name));
+        }
+        let _guard = self.fetching.lock().await;
+        let hash: Hash = a.hash.parse()?;
+        let (_, from_dev) = split_addr(&m.env.from);
+        if from_dev != Some(self.name.as_str()) {
+            let sender = from_dev
+                .and_then(|d| self.store.member_by_name(d).ok().flatten())
+                .ok_or_else(|| anyhow!("the laptop that sent this file is not in the mesh"))?;
+            tokio::time::timeout(Duration::from_secs(600), self.download(&sender.id, &a))
+                .await
+                .map_err(|_| anyhow!("timed out fetching the file from {}", sender.name))?
+                .with_context(|| format!("{} isn't reachable right now", sender.name))?;
+        }
+        std::fs::create_dir_all(out.parent().unwrap())?;
+        self.blobs.blobs().export(hash, &out).await.context("file not available")?;
+        Ok((out, a.name))
+    }
+
+    async fn download(&self, device_id: &str, a: &Attachment) -> Result<()> {
+        let hash: Hash = a.hash.parse()?;
+        let peer: EndpointId = device_id.parse()?;
+        let downloader = self.blobs.downloader(&self.endpoint);
+        downloader.download(hash, Some(peer)).await?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Wake-ups: spawn a headless agent run for agents that aren't running
+    // ------------------------------------------------------------------
+
+    async fn maybe_spawn(self: &Arc<Self>, agent: &str, env: &Envelope) {
+        let Ok(Some(a)) = self.store.agent(agent) else { return };
+        let Some(cmd) = a.spawn.clone() else { return };
+        if self.paused.load(Ordering::SeqCst) {
+            return;
+        }
+        let status = self.agent_status(&a);
+        if status == "listening" || status == "active" || status == "online" {
+            return; // a live session will pick it up
+        }
+        if !self.spawning.lock().unwrap().insert(a.name.clone()) {
+            return; // already running; it will see this message in its inbox
+        }
+        let d = self.clone();
+        let env = env.clone();
+        tokio::spawn(async move {
+            // Give attachments a moment to land.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let res = d.run_spawn(&a, &cmd, &env).await;
+            d.spawning.lock().unwrap().remove(&a.name);
+            if let Err(e) = res {
+                warn!("spawn {} failed: {e:#}", a.name);
+                let _ = d
+                    .send(&a.name, false, &env.from, &format!("(auto-reply) I could not process your message: {e:#}"), Some(env.id.clone()), vec![])
+                    .await;
+            }
+        });
+    }
+
+    async fn run_spawn(self: &Arc<Self>, a: &LocalAgent, cmd: &str, first: &Envelope) -> Result<()> {
+        // Collect everything unread for this agent, oldest first.
+        let to = format!("{}@{}", a.name, self.name);
+        let mut msgs = self.store.inbox(&to, true, 20)?;
+        if msgs.is_empty() {
+            msgs.push(self.store.get_msg(&first.id)?.ok_or_else(|| anyhow!("message missing"))?);
+        }
+        let ids: Vec<String> = msgs.iter().map(|m| m.env.id.clone()).collect();
+        self.store.mark_read(&ids)?;
+        let last = msgs.last().unwrap().env.clone();
+
+        let mut prompt = format!(
+            "You are the agent \"{}\" on device \"{}\" in the user's Starling mesh. You were started automatically because messages arrived.\n{}\n\n",
+            a.name, self.name, AGENT_NOTICE
+        );
+        for m in &msgs {
+            prompt.push_str(&format_for_agent(&m.env));
+            prompt.push('\n');
+        }
+        prompt.push_str("\nDo what is reasonable and safe. Your final answer will be sent back automatically as a reply to the last message's sender.");
+
+        info!("spawning {} for {} message(s)", a.name, msgs.len());
+        let mut child = spawn_command(cmd)
+            .current_dir(&a.dir)
+            .env("STARLING_PROMPT", &prompt)
+            .env("STARLING_AGENT", &a.name)
+            .env("STARLING_SESSION", a.claude_session.clone().unwrap_or_default())
+            .stdin(if cfg!(windows) { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("starting `{cmd}` in {}", a.dir))?;
+        // On Windows the prompt goes in on stdin (cmd.exe can't safely quote arbitrary
+        // text as an argument); `claude -p` reads its prompt from there.
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            let p = prompt.clone();
+            tokio::spawn(async move {
+                let _ = stdin.write_all(p.as_bytes()).await;
+            });
+        }
+        let out = tokio::time::timeout(Duration::from_secs(30 * 60), child.wait_with_output())
+            .await
+            .map_err(|_| anyhow!("timed out after 30 minutes"))??;
+        let mut reply = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("`{cmd}` exited with {}: {}", out.status, err.chars().take(500).collect::<String>());
+        }
+        if reply.is_empty() {
+            reply = "(done, no output)".into();
+        }
+        if reply.len() > MAX_BODY - 100 {
+            let mut cut = MAX_BODY - 100;
+            while !reply.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            reply.truncate(cut);
+            reply.push_str("\n…(truncated)");
+        }
+        self.send(&a.name, false, &last.from, &reply, Some(last.id.clone()), vec![]).await?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Human notifications (ntfy)
+    // ------------------------------------------------------------------
+
+    async fn notify_human(&self, human: &str, env: &Envelope) {
+        let Ok(Some(url)) = self.store.get("ntfy_url") else { return };
+        let mut text: String = env.body.chars().take(300).collect();
+        if !env.attachments.is_empty() {
+            text.push_str(&format!(" [+{} file(s)]", env.attachments.len()));
+        }
+        let res = self
+            .http
+            .post(&url)
+            .header("Title", format!("Starling to {human}: {}", env.from))
+            .header("Tags", "bird")
+            .body(text)
+            .send()
+            .await;
+        if let Err(e) = res {
+            warn!("ntfy notify failed: {e}");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Pause / kill switch
+    // ------------------------------------------------------------------
+
+    pub async fn set_paused(self: &Arc<Self>, paused: bool, broadcast: bool, by: Option<String>) -> Result<()> {
+        self.paused.store(paused, Ordering::SeqCst);
+        self.store.set("paused", if paused { "1" } else { "0" })?;
+        match by.as_deref().filter(|b| valid_name(b)) {
+            Some(b) => self.store.set("paused_by", b)?,
+            None => self.store.del("paused_by")?,
+        }
+        self.store.set("paused_at", &now_ms().to_string())?;
+        if broadcast {
+            self.broadcast(Frame::Pause { paused, by }).await;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Pairing
+    // ------------------------------------------------------------------
+
+    pub fn create_invite(&self) -> Result<String> {
+        let secret = hex::encode(rand::random::<[u8; 16]>());
+        self.store.add_invite(&secret, now_ms() + 10 * 60 * 1000)?;
+        Ok(format!("starling1.{}.{}", self.id(), secret))
+    }
+
+    pub async fn join(self: &Arc<Self>, ticket: &str) -> Result<Vec<Member>> {
+        let mut parts = ticket.trim().split('.');
+        let (Some("starling1"), Some(id), Some(secret), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            bail!("not a Starling invite ticket");
+        };
+        let peer: EndpointId = id.parse().context("bad device id in ticket")?;
+        let conn = tokio::time::timeout(Duration::from_secs(30), self.endpoint.connect(peer, PAIR_ALPN))
+            .await
+            .map_err(|_| anyhow!("timed out reaching the inviting device"))??;
+        let req = PairReq { secret: secret.to_string(), name: self.name.clone() };
+        let resp: PairResp = rpc(&conn, &req).await?;
+        conn.close(0u32.into(), b"done");
+        if !resp.ok {
+            bail!("invite refused: {}", resp.error.unwrap_or_default());
+        }
+        for m in &resp.members {
+            self.store.upsert_member(m)?;
+        }
+        self.push_directory().await;
+        self.push_humans().await;
+        Ok(self.store.members()?)
+    }
+
+    pub async fn revoke(self: &Arc<Self>, name: &str) -> Result<()> {
+        let m = self.store.member_by_name(name)?.ok_or_else(|| anyhow!("no such device {name}"))?;
+        if m.id == self.id().to_string() {
+            bail!("can't revoke this device itself");
+        }
+        self.store.upsert_member(&Member { revoked: true, ..m.clone() })?;
+        if let Ok(id) = m.id.parse::<EndpointId>()
+            && let Some(c) = self.conns.lock().await.remove(&id)
+        {
+            c.close(1u32.into(), b"revoked");
+        }
+        let members = self.store.members()?;
+        self.broadcast(Frame::Members { members }).await;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Device-to-device transport
+    // ------------------------------------------------------------------
+
+    async fn conn(&self, peer: EndpointId) -> Result<Connection> {
+        {
+            let conns = self.conns.lock().await;
+            if let Some(c) = conns.get(&peer)
+                && c.close_reason().is_none()
+            {
+                return Ok(c.clone());
+            }
+        }
+        let c = tokio::time::timeout(Duration::from_secs(20), self.endpoint.connect(peer, MSG_ALPN))
+            .await
+            .map_err(|_| anyhow!("connect timed out"))??;
+        self.conns.lock().await.insert(peer, c.clone());
+        Ok(c)
+    }
+
+    async fn send_frame(&self, device_id: &str, frame_json: &str) -> Result<()> {
+        let peer: EndpointId = device_id.parse()?;
+        let conn = self.conn(peer).await?;
+        let (mut send, mut recv) = conn.open_bi().await?;
+        send.write_all(frame_json.as_bytes()).await?;
+        send.finish()?;
+        let resp = tokio::time::timeout(Duration::from_secs(30), recv.read_to_end(64 * 1024))
+            .await
+            .map_err(|_| anyhow!("no response"))??;
+        let resp: FrameResp = serde_json::from_slice(&resp)?;
+        self.mark_seen(device_id);
+        if !resp.ok {
+            bail!(RemoteRefused(resp.error.unwrap_or_default()));
+        }
+        Ok(())
+    }
+
+    async fn flush_one(self: &Arc<Self>, id: &str) {
+        let rows = match self.store.due() {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        if let Some(row) = rows.into_iter().find(|r| r.id == id) {
+            self.try_outbox_row(row).await;
+        }
+    }
+
+    async fn try_outbox_row(&self, row: crate::store::OutboxRow) {
+        match self.send_frame(&row.device_id, &row.frame).await {
+            Ok(()) => {
+                self.store.outbox_done(&row.id).ok();
+                self.store.mark_delivered(&row.id).ok();
+            }
+            Err(e) if e.downcast_ref::<RemoteRefused>().is_some() => {
+                // The other side understood and said no (unknown agent, etc). Don't retry.
+                self.store.outbox_done(&row.id).ok();
+                self.store.mark_error(&row.id, &format!("{e}")).ok();
+            }
+            Err(e) => {
+                self.store.outbox_retry(&row.id, row.attempts + 1).ok();
+                self.store.mark_error(&row.id, &format!("queued, retrying: {e}")).ok();
+            }
+        }
+    }
+
+    async fn outbox_loop(self: Arc<Self>) {
+        loop {
+            if let Ok(rows) = self.store.due() {
+                for row in rows {
+                    self.try_outbox_row(row).await;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    pub async fn push_directory(&self) {
+        let Ok(agents) = self.local_agent_infos() else { return };
+        self.broadcast(Frame::Directory { device: self.name.clone(), agents }).await;
+    }
+
+    async fn directory_loop(self: Arc<Self>) {
+        loop {
+            self.push_directory().await;
+            self.push_humans().await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+    }
+
+    /// Persist blob-store metadata often so partial downloads survive a crash.
+    async fn sync_loop(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            self.blobs.sync_db().await.ok();
+        }
+    }
+
+    /// Best-effort send to every other non-revoked member, in parallel.
+    async fn broadcast(&self, frame: Frame) {
+        let Ok(json) = serde_json::to_string(&frame) else { return };
+        let me = self.id().to_string();
+        let Ok(members) = self.store.members() else { return };
+        let futs = members
+            .into_iter()
+            .filter(|m| !m.revoked && m.id != me)
+            .map(|m| {
+                let json = json.clone();
+                async move {
+                    // Don't let a sleeping laptop hold up the caller (often a console click).
+                    let sent = tokio::time::timeout(Duration::from_secs(4), self.send_frame(&m.id, &json)).await;
+                    if matches!(sent, Ok(Ok(_))) {
+                        self.store.outbox_wake(&m.id).ok();
+                    }
+                }
+            });
+        // Run concurrently on this task (they borrow self).
+        let futs: Vec<_> = futs.map(Box::pin).collect();
+        let mut pending = futs;
+        while !pending.is_empty() {
+            let (_, _, rest) = select_all(pending).await;
+            pending = rest;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Incoming frames
+    // ------------------------------------------------------------------
+
+    async fn handle_frame(self: &Arc<Self>, from: &Member, frame: Frame) -> Result<()> {
+        // Anything from a peer means it's online: flush what we have queued for it.
+        self.store.outbox_wake(&from.id).ok();
+        self.mark_seen(&from.id);
+        match frame {
+            Frame::Msg { env } => {
+                let (_, dev) = split_addr(&env.from);
+                if dev != Some(from.name.as_str()) {
+                    bail!("sender address {} does not match device {}", env.from, from.name);
+                }
+                let (agent, to_dev) = split_addr(&env.to);
+                if to_dev != Some(self.name.as_str()) {
+                    bail!("message is for device {:?}, this is {}", to_dev, self.name);
+                }
+                if !self.is_human(agent) && self.store.agent(agent)?.is_none() {
+                    bail!("no agent or human {agent:?} on device {}", self.name);
+                }
+                // Human trust may never come from one of the sending device's agents.
+                // (Names aren't required to be in our human registry yet: it may still be syncing.)
+                let (sender, _) = split_addr(&env.from);
+                if env.trust == "human"
+                    && self.store.remote_agents()?.iter().any(|a| a.device == from.name && a.name == sender)
+                {
+                    bail!("{} is an agent: it can't send with human trust", env.from);
+                }
+                if env.body.len() > MAX_BODY {
+                    bail!("message too long");
+                }
+                if self.store.insert_msg(&env, "in")? {
+                    self.clone().deliver_local(env, false).await;
+                }
+            }
+            Frame::Directory { device, agents } => {
+                if device != from.name {
+                    bail!("directory name mismatch");
+                }
+                self.store.replace_remote_agents(&from.id, &device, &agents)?;
+            }
+            Frame::Members { members } => {
+                for m in members {
+                    self.store.upsert_member(&m)?;
+                }
+            }
+            Frame::Pause { paused, by } => {
+                self.set_paused(paused, false, by).await?;
+            }
+            Frame::Humans { humans } => {
+                for h in humans.iter().filter(|h| valid_name(&h.name) && h.name != DEFAULT_HUMAN) {
+                    self.store.merge_human(h)?;
+                }
+            }
+            Frame::Session { hash, human, created_at, revoked } => {
+                if revoked {
+                    self.store.rm_session(&hash)?;
+                } else if human != DEFAULT_HUMAN && self.is_human(&human) && hash.len() == 64 {
+                    self.store.put_remote_session(&hash, &human, created_at)?;
+                }
+            }
+            Frame::Relay { url, mesh, secret, updated_at } => {
+                let mine = self.store.get("relay_updated")?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+                let ok = mesh.len() == 32 && mesh.chars().all(|c| c.is_ascii_hexdigit()) && secret.len() >= 32 && url.starts_with("https://");
+                if ok && updated_at > mine {
+                    self.store.set("relay_url", &url)?;
+                    self.store.set("relay_mesh", &mesh)?;
+                    self.store.set("relay_secret", &secret)?;
+                    self.store.set("relay_updated", &updated_at.to_string())?;
+                    self.relay_changed.notify_waiters();
+                }
+            }
+            Frame::Read { ids } => {
+                self.store.mark_read_human(&ids, |n| self.is_human(n))?;
+            }
+            Frame::Observe { env } => {
+                let (_, dev) = split_addr(&env.from);
+                if dev != Some(from.name.as_str()) {
+                    bail!("observed message must come from its sending device");
+                }
+                // Stored for the human's view only: never in an inbox, never triggers anything.
+                self.store.insert_msg(&env, "seen")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct RemoteRefused(String);
+impl std::fmt::Display for RemoteRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "refused by the other device: {}", self.0)
+    }
+}
+impl std::error::Error for RemoteRefused {}
+
+/// Send one request on a new bi-stream and read one JSON response.
+async fn rpc<Req: serde::Serialize, Resp: serde::de::DeserializeOwned>(conn: &Connection, req: &Req) -> Result<Resp> {
+    let (mut send, mut recv) = conn.open_bi().await?;
+    send.write_all(&serde_json::to_vec(req)?).await?;
+    send.finish()?;
+    let bytes = recv.read_to_end(MAX_FRAME).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+// ----------------------------------------------------------------------
+// Connection gate: only paired, non-revoked devices get in (except pairing).
+// ----------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Gate {
+    store: Arc<Store>,
+}
+
+impl EndpointHooks for Gate {
+    async fn after_handshake(&self, conn: &Connection) -> AfterHandshakeOutcome {
+        if conn.alpn() == PAIR_ALPN {
+            return AfterHandshakeOutcome::Accept;
+        }
+        let id = conn.remote_id().to_string();
+        match self.store.member_by_id(&id) {
+            Ok(Some(m)) if !m.revoked => AfterHandshakeOutcome::Accept,
+            _ => AfterHandshakeOutcome::Reject { error_code: 403u32.into(), reason: b"not a member of this mesh".to_vec() },
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct MsgHandler {
+    d: std::sync::Weak<Daemon>,
+}
+
+impl ProtocolHandler for MsgHandler {
+    async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+        let Some(d) = self.d.upgrade() else { return Ok(()) };
+        let peer = conn.remote_id();
+        let Ok(Some(member)) = d.store.member_by_id(&peer.to_string()) else { return Ok(()) };
+        if member.revoked {
+            return Ok(());
+        }
+        // Reuse this connection for our own sends to them too.
+        d.conns.lock().await.entry(peer).or_insert_with(|| conn.clone());
+        d.store.outbox_wake(&member.id).ok();
+        loop {
+            let Ok((mut send, mut recv)) = conn.accept_bi().await else { break };
+            // Re-check membership on every frame: a device revoked mid-connection is cut off at once.
+            let member = match d.store.member_by_id(&peer.to_string()) {
+                Ok(Some(m)) if !m.revoked => m,
+                _ => {
+                    conn.close(403u32.into(), b"revoked");
+                    d.conns.lock().await.remove(&peer);
+                    break;
+                }
+            };
+            let d = d.clone();
+            tokio::spawn(async move {
+                let resp = match recv.read_to_end(MAX_FRAME).await {
+                    Ok(bytes) => match serde_json::from_slice::<Frame>(&bytes) {
+                        Ok(frame) => match d.handle_frame(&member, frame).await {
+                            Ok(()) => FrameResp { ok: true, error: None },
+                            Err(e) => FrameResp { ok: false, error: Some(format!("{e:#}")) },
+                        },
+                        Err(e) => FrameResp { ok: false, error: Some(format!("bad frame: {e}")) },
+                    },
+                    Err(e) => FrameResp { ok: false, error: Some(format!("read: {e}")) },
+                };
+                if let Ok(b) = serde_json::to_vec(&resp) {
+                    let _ = send.write_all(&b).await;
+                    let _ = send.finish();
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PairHandler {
+    d: std::sync::Weak<Daemon>,
+}
+
+impl ProtocolHandler for PairHandler {
+    async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+        let Some(d) = self.d.upgrade() else { return Ok(()) };
+        let peer = conn.remote_id().to_string();
+        let Ok((mut send, mut recv)) = conn.accept_bi().await else { return Ok(()) };
+        let bytes = recv.read_to_end(64 * 1024).await.map_err(AcceptError::from_err)?;
+        let resp = match serde_json::from_slice::<PairReq>(&bytes) {
+            Err(e) => PairResp { ok: false, error: Some(format!("bad request: {e}")), members: vec![] },
+            Ok(req) => match pair(&d, &peer, &req) {
+                Ok(members) => PairResp { ok: true, error: None, members },
+                Err(e) => PairResp { ok: false, error: Some(format!("{e:#}")), members: vec![] },
+            },
+        };
+        let ok = resp.ok;
+        send.write_all(&serde_json::to_vec(&resp).map_err(AcceptError::from_err)?).await.map_err(AcceptError::from_err)?;
+        send.finish()?;
+        conn.closed().await;
+        if ok {
+            info!("paired new device {}", peer);
+            let members = d.store.members().unwrap_or_default();
+            d.broadcast(Frame::Members { members }).await;
+            d.push_directory().await;
+            d.push_humans().await;
+        }
+        Ok(())
+    }
+}
+
+fn pair(d: &Daemon, peer: &str, req: &PairReq) -> Result<Vec<Member>> {
+    if !valid_name(&req.name) {
+        bail!("bad device name");
+    }
+    if !d.store.take_invite(&req.secret)? {
+        bail!("invite is invalid, expired or already used");
+    }
+    if let Some(existing) = d.store.member_by_id(peer)?
+        && existing.revoked
+    {
+        bail!("this device was revoked");
+    }
+    if let Some(other) = d.store.member_by_name(&req.name)?
+        && other.id != peer
+    {
+        bail!("device name {:?} is already taken; re-init with another name", req.name);
+    }
+    d.store.upsert_member(&Member { id: peer.to_string(), name: req.name.clone(), revoked: false })?;
+    d.store.members()
+}
+
+pub fn load_key(path: &Path) -> Result<SecretKey> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading key {}", path.display()))?;
+    let arr: [u8; 32] = bytes.as_slice().try_into().context("bad key file")?;
+    Ok(SecretKey::from_bytes(&arr))
+}
+
+pub fn create_key(path: &Path) -> Result<SecretKey> {
+    let key = SecretKey::generate();
+    crate::paths::write_private(path, &key.to_bytes())?;
+    Ok(key)
+}
+
+/// Minimal select_all over boxed futures (avoids pulling in the `futures` crate).
+async fn select_all<F: std::future::Future + Unpin>(mut futs: Vec<F>) -> (F::Output, usize, Vec<F>) {
+    std::future::poll_fn(move |cx| {
+        for i in 0..futs.len() {
+            if let std::task::Poll::Ready(out) = std::pin::Pin::new(&mut futs[i]).poll(cx) {
+                let mut rest = std::mem::take(&mut futs);
+                rest.remove(i);
+                return std::task::Poll::Ready((out, i, rest));
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
+/// Build the shell command that auto-starts an agent.
+/// macOS/Linux: `sh -c '<cmd> "$STARLING_PROMPT"'` (prompt as the last argument).
+/// Windows: `cmd /C <cmd>` with the prompt on stdin (`claude -p` reads it from there),
+/// started without a console window.
+fn spawn_command(cmd: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = tokio::process::Command::new("cmd");
+        c.arg("/C").raw_arg(cmd).creation_flags(CREATE_NO_WINDOW);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = tokio::process::Command::new("/bin/sh");
+        c.arg("-c").arg(format!("{cmd} \"$STARLING_PROMPT\""));
+        c
+    }
+}

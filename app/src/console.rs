@@ -1,0 +1,489 @@
+//! Web console for the humans (works on iPhone as a home-screen web app).
+//! Bound to 127.0.0.1 by default. To reach it from a phone, set console_bind to this
+//! laptop's LAN or Tailscale IP (e.g. 100.x.y.z:7777) and restart the daemon.
+//!
+//! Sign-in: a human picks their name and pastes their token once (or opens a one-time
+//! QR link). The console then gets an HttpOnly, SameSite=Strict session cookie; the page's
+//! JavaScript never keeps the token. Tokens are never put in URLs. Scripts may instead
+//! send `Authorization: Bearer <token>`.
+
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Query, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use n0_future::StreamExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+use tracing::{info, warn};
+
+use crate::{
+    api::{Caller, dispatch},
+    daemon::Daemon,
+    proto::{DEFAULT_HUMAN, hash_token, now_ms},
+};
+
+pub const DEFAULT_BIND: &str = "127.0.0.1:7777";
+const PAGE: &str = include_str!("console.html");
+const COOKIE: &str = "starling_session";
+
+pub async fn serve(d: Arc<Daemon>) -> anyhow::Result<()> {
+    let bind = match std::env::var("STARLING_CONSOLE_BIND") {
+        Ok(b) => b,
+        Err(_) => d.store.get("console_bind")?.unwrap_or_else(|| DEFAULT_BIND.to_string()),
+    };
+    let app = router(d);
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
+    if !bind.starts_with("127.") && !bind.starts_with("localhost") {
+        warn!("console listening on {bind}: only use a private address (Tailscale/LAN), never a public one");
+    }
+    info!("console on http://{bind}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+/// The console's routes. Served on the console port, and through the phone relay.
+pub fn router(d: Arc<Daemon>) -> Router {
+    Router::new()
+        .route("/", get(|| async { ([(header::CACHE_CONTROL, "no-cache")], Html(PAGE)) }))
+        .route("/manifest.json", get(manifest))
+        .route("/api/humans", get(humans))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/state", get(state))
+        .route("/api/send", post(send))
+        .route("/api/pause", post(pause))
+        .route("/api/read", post(read))
+        .route("/api/signin-qr", post(signin_qr))
+        .route("/api/upload", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/api/file", get(file))
+        .route("/api/admin", post(admin))
+        .with_state(d)
+}
+
+type ApiErr = (StatusCode, String);
+type ApiResult = Result<Json<Value>, ApiErr>;
+
+fn err(e: anyhow::Error) -> ApiErr {
+    (StatusCode::BAD_REQUEST, format!("{e:#}"))
+}
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|kv| {
+        let (k, v) = kv.trim().split_once('=')?;
+        (k == name).then(|| v.to_string())
+    })
+}
+
+/// Who is calling: a Bearer token (owner or human), or the session cookie.
+/// Cookie-authenticated writes must also carry `X-Starling: 1`, which a cross-site
+/// form or link can't add (defence in depth on top of SameSite=Strict).
+fn check(d: &Daemon, method: &Method, headers: &HeaderMap) -> Result<Caller, ApiErr> {
+    who(d, method, headers).map(|w| w.0)
+}
+
+/// The caller, and whether they may set up this laptop (the owner, or a session opened
+/// from this laptop with `starling open` / `starling setup`).
+fn who(d: &Daemon, method: &Method, headers: &HeaderMap) -> Result<(Caller, bool), ApiErr> {
+    let unauth = || (StatusCode::UNAUTHORIZED, "not signed in".to_string());
+    if let Some(tok) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) {
+        return match crate::api::auth(d, tok.trim()) {
+            Ok(Caller::Owner) => Ok((Caller::Owner, true)),
+            Ok(c @ Caller::Human(_)) => Ok((c, false)),
+            _ => Err(unauth()),
+        };
+    }
+    let sid = cookie_value(headers, COOKIE).ok_or_else(unauth)?;
+    if method != Method::GET && headers.get("x-starling").and_then(|v| v.to_str().ok()) != Some("1") {
+        return Err((StatusCode::FORBIDDEN, "missing X-Starling header".into()));
+    }
+    let (human, created, admin) = d.store.session(&hash_token(&sid)).map_err(err)?.ok_or_else(unauth)?;
+    if human == DEFAULT_HUMAN {
+        return Ok((Caller::Owner, true));
+    }
+    // Removed humans, and sessions older than the human's last token change, are signed out.
+    match d.store.human(&human).map_err(err)? {
+        Some(h) if !h.revoked && created >= h.updated_at => Ok((Caller::Human(human), admin)),
+        _ => Err(unauth()),
+    }
+}
+
+fn human_of(c: &Caller) -> String {
+    c.human().unwrap_or(DEFAULT_HUMAN).to_string()
+}
+
+/// Public: just the names, for the "who are you?" picker.
+async fn humans(State(d): State<Arc<Daemon>>) -> Json<Value> {
+    let names: Vec<String> = d.human_names().into_iter().filter(|h| h != DEFAULT_HUMAN).collect();
+    Json(json!({"humans": names, "device": d.name}))
+}
+
+#[derive(Deserialize)]
+struct LoginBody {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+    /// One-time code from a sign-in QR / link.
+    #[serde(default)]
+    code: Option<String>,
+}
+
+async fn login(State(d): State<Arc<Daemon>>, Json(b): Json<LoginBody>) -> Result<Response, ApiErr> {
+    let bad = |m: &str| (StatusCode::UNAUTHORIZED, m.to_string());
+    let (human, admin) = if let Some(code) = b.code.as_deref().filter(|c| !c.is_empty()) {
+        d.take_login_code(code.trim()).ok_or_else(|| bad("this sign-in link has expired or was already used"))?
+    } else {
+        let token = b.token.unwrap_or_default();
+        let who = match crate::api::auth(&d, token.trim()) {
+            Ok(Caller::Owner) => DEFAULT_HUMAN.to_string(),
+            Ok(Caller::Human(h)) => h,
+            _ => return Err(bad("that token isn't valid")),
+        };
+        if let Some(n) = b.name.filter(|n| !n.is_empty())
+            && n != who
+        {
+            return Err(bad(&format!("that token belongs to {who}, not {n}")));
+        }
+        let admin = who == DEFAULT_HUMAN;
+        (who, admin)
+    };
+    let sid = crate::paths::new_token();
+    let hash = hash_token(&sid);
+    d.store.add_session(&hash, &human, admin).map_err(err)?;
+    if !admin && human != DEFAULT_HUMAN {
+        // Valid on every laptop, so a phone keeps working through the relay.
+        let (d2, h2, who) = (d.clone(), hash.clone(), human.clone());
+        tokio::spawn(async move { d2.share_session(&h2, &who, now_ms(), false).await });
+    }
+    info!("console: {human} signed in");
+    let cookie = format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000");
+    let mut r = Json(json!({"name": human, "device": d.name})).into_response();
+    r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).map_err(|e| err(e.into()))?);
+    Ok(r)
+}
+
+async fn logout(State(d): State<Arc<Daemon>>, headers: HeaderMap) -> Response {
+    if let Some(sid) = cookie_value(&headers, COOKIE) {
+        let hash = hash_token(&sid);
+        d.store.rm_session(&hash).ok();
+        let d2 = d.clone();
+        tokio::spawn(async move { d2.share_session(&hash, "", 0, true).await });
+    }
+    let mut r = Json(json!("ok")).into_response();
+    r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("starling_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"));
+    r
+}
+
+#[derive(Deserialize)]
+struct StateQ {
+    /// Only messages changed at or after this cursor (from the previous response). 0 = full load.
+    #[serde(default)]
+    since: i64,
+}
+
+async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<StateQ>) -> ApiResult {
+    let (caller, admin) = who(&d, &method, &headers)?;
+    let agents = dispatch(&d, &Caller::Owner, "list_agents", &json!({})).await.map_err(err)?;
+    let paused = d.paused.load(std::sync::atomic::Ordering::SeqCst);
+    let mut msgs = if q.since > 0 {
+        d.store.changed_since(q.since, 2000).map_err(err)?
+    } else {
+        // Full load: the recent traffic, plus anything still unread by any human.
+        let mut v = d.store.recent(800).map_err(err)?;
+        for h in d.human_names() {
+            v.extend(d.store.human_inbox(&h, true, 200).map_err(err)?);
+        }
+        v
+    };
+    let mut seen = std::collections::HashSet::new();
+    msgs.retain(|m| seen.insert(m.env.id.clone()));
+    let cursor = msgs.iter().map(|m| m.updated_at).max().unwrap_or(q.since).max(q.since);
+    let self_id = d.id().to_string();
+    let now = now_ms();
+    let devices: Vec<Value> = d
+        .store
+        .members()
+        .map_err(err)?
+        .into_iter()
+        .filter(|m| !m.revoked)
+        .map(|m| {
+            let is_self = m.id == self_id;
+            let seen = if is_self { Some(now) } else { d.peer_last_seen(&m.id) };
+            let online = is_self || seen.map(|t| now - t < 75_000).unwrap_or(false);
+            json!({"name": m.name, "is_self": is_self, "online": online, "last_seen": seen})
+        })
+        .collect();
+    Ok(Json(json!({
+        "me": {"name": human_of(&caller), "owner": matches!(caller, Caller::Owner), "admin": admin},
+        "device": d.name,
+        "humans": d.human_names(),
+        "paused": paused,
+        "paused_by": if paused { d.store.get("paused_by").map_err(err)? } else { None },
+        "agents": agents["agents"],
+        "devices": devices,
+        "messages": msgs,
+        "cursor": cursor,
+        "full": q.since == 0,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ReadBody {
+    ids: Vec<String>,
+}
+
+/// Mark messages to humans as read (Done). Synced to every device.
+async fn read(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<ReadBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "read", &json!({"ids": b.ids})).await.map_err(err)?))
+}
+
+#[derive(Deserialize)]
+struct SendBody {
+    to: String,
+    text: String,
+    #[serde(default)]
+    reply_to: Option<String>,
+}
+
+async fn send(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<SendBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let r = dispatch(&d, &caller, "send", &json!({"to": b.to, "text": b.text, "reply_to": b.reply_to})).await.map_err(err)?;
+    // Answering a message takes it off everyone's list.
+    if let Some(id) = b.reply_to {
+        d.human_read(&[id]).await.ok();
+    }
+    Ok(Json(r))
+}
+
+#[derive(Deserialize)]
+struct PauseBody {
+    paused: bool,
+}
+
+async fn pause(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<PauseBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "pause", &json!({"paused": b.paused, "all": true})).await.map_err(err)?))
+}
+
+#[derive(Deserialize)]
+struct QrBody {
+    /// The console address as the browser sees it (location.origin).
+    origin: String,
+}
+
+/// A one-time sign-in link + QR code for the caller, to open the console on a phone.
+async fn signin_qr(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<QrBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let origin = b.origin.trim_end_matches('/');
+    let ok_origin = (origin.starts_with("http://") || origin.starts_with("https://"))
+        && origin.len() < 200
+        && origin.chars().all(|c| c.is_ascii_alphanumeric() || ":/.-[]".contains(c));
+    if !ok_origin {
+        return Err((StatusCode::BAD_REQUEST, "bad origin".into()));
+    }
+    let r = dispatch(&d, &caller, "login_code", &json!({})).await.map_err(err)?;
+    let url = phone_url(&d, origin, r["code"].as_str().unwrap_or(""));
+    Ok(Json(json!({"url": url, "svg": qr_svg(&url).map_err(err)?, "name": r["name"], "expires_in_minutes": 10})))
+}
+
+/// The code goes in the fragment: browsers never send it to the server, and the page
+/// removes it from the address bar and history as soon as it loads.
+pub fn signin_url(origin: &str, code: &str) -> String {
+    format!("{}/#signin={code}", origin.trim_end_matches('/'))
+}
+
+/// A sign-in link for another device: through the phone relay when the mesh has one
+/// (works from anywhere), else on the given origin. `d=` names the laptop that holds the
+/// one-time code, so the relay sends the sign-in to it.
+pub fn phone_url(d: &Daemon, origin: &str, code: &str) -> String {
+    match d.relay_base() {
+        Some(base) => format!("{base}/#signin={code}&d={}", d.name),
+        None => signin_url(origin, code),
+    }
+}
+
+pub fn qr_svg(data: &str) -> anyhow::Result<String> {
+    let code = qrcode::QrCode::new(data.as_bytes()).map_err(|e| anyhow::anyhow!("QR: {e}"))?;
+    Ok(code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(220, 220)
+        .dark_color(qrcode::render::svg::Color("#0d0f14"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build())
+}
+
+#[derive(Deserialize)]
+struct UploadQ {
+    to: String,
+    name: String,
+    #[serde(default)]
+    text: String,
+}
+
+/// Streams the upload to disk (no size limit), then sends it as a file.
+async fn upload(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<UploadQ>, body: Body) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let safe = crate::paths::safe_file_name(&q.name);
+    let dir = d.paths.uploads().join(ulid::Ulid::generate().to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| err(e.into()))?;
+    let path = dir.join(&safe);
+    let mut f = tokio::fs::File::create(&path).await.map_err(|e| err(e.into()))?;
+    let mut stream = body.into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| err(anyhow::anyhow!("upload interrupted: {e}")))?;
+        f.write_all(&chunk).await.map_err(|e| err(e.into()))?;
+    }
+    f.flush().await.map_err(|e| err(e.into()))?;
+    let r = dispatch(&d, &caller, "send", &json!({"to": q.to, "text": q.text, "files": [path.display().to_string()]}))
+        .await
+        .map_err(err)?;
+    Ok(Json(r))
+}
+
+#[derive(Deserialize)]
+struct FileQ {
+    id: String,
+    idx: usize,
+}
+
+/// Download any file sent in the mesh. If it isn't on this laptop yet, it is fetched
+/// peer-to-peer from the laptop that sent it.
+async fn file(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<FileQ>) -> Result<Response, ApiErr> {
+    check(&d, &method, &headers)?;
+    let (path, name) = d.file_for_console(&q.id, q.idx).await.map_err(|e| (StatusCode::NOT_FOUND, format!("{e:#}")))?;
+    let f = tokio::fs::File::open(&path).await.map_err(|e| err(e.into()))?;
+    let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+    let stream = tokio_util::io::ReaderStream::new(f);
+    let safe = name.replace(['"', '\\', '\r', '\n'], "");
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime(&name).to_string()),
+            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CONTENT_DISPOSITION, format!("inline; filename=\"{safe}\"")),
+            // Never let a downloaded file run as a page on the console's origin.
+            (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
+}
+
+fn mime(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "pdf" => "application/pdf",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "zip" => "application/zip",
+        // Text-like files (including html/svg, so they can't run as pages) are shown as plain text.
+        "txt" | "md" | "log" | "csv" | "json" | "rs" | "ts" | "js" | "py" | "toml" | "yaml" | "yml" | "html" | "svg" | "xml"
+        | "sh" | "diff" | "patch" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn manifest() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        r##"{"name":"Starling","short_name":"Starling","display":"standalone","background_color":"#0d0f14","theme_color":"#0d0f14","start_url":"./"}"##,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Setup screen: set up this laptop from the console (admin sessions only).
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct AdminBody {
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+fn origin_ok(origin: &str) -> bool {
+    (origin.starts_with("http://") || origin.starts_with("https://"))
+        && origin.len() < 200
+        && origin.chars().all(|c| c.is_ascii_alphanumeric() || ":/.-[]".contains(c))
+}
+
+async fn admin(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<AdminBody>) -> ApiResult {
+    let (_, admin) = who(&d, &method, &headers)?;
+    if !admin {
+        return Err((StatusCode::FORBIDDEN, "only this laptop's owner can change its setup (run `starling open` on it)".into()));
+    }
+    let p = &b.params;
+    let owner = Caller::Owner;
+    let run = |m: &'static str, p: Value| {
+        let d = d.clone();
+        async move { dispatch(&d, &Caller::Owner, m, &p).await.map_err(err) }
+    };
+    let out = match b.method.as_str() {
+        "overview" => {
+            let st = tokio::task::spawn_blocking(crate::claude::status).await.map_err(|e| err(e.into()))?;
+            let humans = dispatch(&d, &owner, "human_ls", &json!({})).await.map_err(err)?;
+            json!({
+                "device": d.name,
+                "agents": run("local_agents", json!({})).await?,
+                "humans": humans,
+                "laptop_human": d.store.get("laptop_human").map_err(err)?,
+                "claude": {"installed": st.claude.is_some(), "mcp": st.mcp, "hooks": st.hooks},
+                "relay": run("relay_status", json!({})).await?,
+                "default_relay": crate::proto::DEFAULT_RELAY,
+            })
+        }
+        "agent_add" => run("agent_add", p.clone()).await?,
+        "agent_set" => run("agent_set", p.clone()).await?,
+        "agent_rm" => run("agent_rm", p.clone()).await?,
+        "human_add" | "human_link" => {
+            let name = p["name"].as_str().unwrap_or("").trim().to_lowercase();
+            if b.method == "human_add" {
+                // The token isn't shown: people sign in with the one-time link instead.
+                run("human_add", json!({"name": name})).await?;
+            }
+            let origin = p["origin"].as_str().unwrap_or("").trim_end_matches('/').to_string();
+            if !origin_ok(&origin) {
+                return Err((StatusCode::BAD_REQUEST, "bad origin".into()));
+            }
+            let code = d.login_code(&name, false);
+            let url = phone_url(&d, &origin, &code);
+            json!({"name": name, "url": url, "svg": qr_svg(&url).map_err(err)?, "expires_in_minutes": 10})
+        }
+        "human_rm" => run("human_rm", p.clone()).await?,
+        "invite" => run("invite", json!({})).await?,
+        "relay_set" => run("relay_set", p.clone()).await?,
+        "join" => run("join", p.clone()).await?,
+        "revoke" => run("revoke", p.clone()).await?,
+        "claude_connect" => {
+            let exe = std::env::current_exe().map_err(|e| err(e.into()))?;
+            let default_home = crate::paths::home_dir().map(|h| h.join(".starling")).ok();
+            let home = (Some(&d.paths.root) != default_home.as_ref()).then(|| d.paths.root.clone());
+            let path = tokio::task::spawn_blocking(move || crate::claude::connect(&exe, home.as_deref()))
+                .await
+                .map_err(|e| err(e.into()))?
+                .map_err(err)?;
+            d.store.set("claude_path", &path.display().to_string()).map_err(err)?;
+            json!("connected")
+        }
+        "claude_disconnect" => {
+            tokio::task::spawn_blocking(crate::claude::disconnect).await.map_err(|e| err(e.into()))?.map_err(err)?;
+            json!("disconnected")
+        }
+        other => return Err((StatusCode::BAD_REQUEST, format!("unknown setup action {other}"))),
+    };
+    Ok(Json(out))
+}

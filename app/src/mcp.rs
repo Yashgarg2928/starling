@@ -1,0 +1,281 @@
+//! MCP server over stdio: `starling mcp` (registered once for every Claude Code chat on
+//! the laptop), or `starling mcp --agent <name>` (one fixed agent for a folder).
+//!
+//! A thin shim: each tool call is forwarded to the local daemon with this agent's token.
+//! Without --agent, each chat joins as its own agent with the `join` tool. Joining uses the
+//! owner token: this process runs as the laptop's user, who owns the mesh on this laptop.
+
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+use crate::{api::Client, paths::Paths, proto::format_for_agent, store::StoredMsg};
+
+/// Which agent this chat is. Fixed with `--agent`; otherwise the chat joins with the
+/// `join` tool, or is re-attached automatically when a chat that had joined is resumed.
+type Me = Arc<Mutex<Option<String>>>;
+
+pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
+    let me: Me = Arc::new(Mutex::new(agent.clone()));
+    let fixed = agent.is_some();
+    if !fixed {
+        // Resumed chat: pick up the agent it was, if any (quietly; the daemon may be down).
+        try_attach(&paths, &me).await;
+    }
+    heartbeat_loop(paths.clone(), me.clone(), fixed);
+    let mut stdin = BufReader::new(tokio::io::stdin()).lines();
+    let mut stdout = tokio::io::stdout();
+    while let Some(line) = stdin.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
+        let id = req.get("id").cloned();
+        let method = req["method"].as_str().unwrap_or("");
+        let result: Option<Result<Value, (i64, String)>> = match method {
+            "initialize" => Some(Ok(json!({
+                "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "starling", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": instructions(me.lock().unwrap().clone(), fixed),
+            }))),
+            "ping" => Some(Ok(json!({}))),
+            "tools/list" => Some(Ok(json!({"tools": tools()}))),
+            "tools/call" => {
+                let name = req["params"]["name"].as_str().unwrap_or("").to_string();
+                let args = req["params"]["arguments"].clone();
+                let out = call_tool(&paths, &me, fixed, &name, args).await;
+                Some(Ok(match out {
+                    Ok(text) => json!({"content": [{"type": "text", "text": text}]}),
+                    Err(e) => json!({"content": [{"type": "text", "text": format!("Error: {e:#}")}], "isError": true}),
+                }))
+            }
+            m if m.starts_with("notifications/") => None,
+            _ => Some(Err((-32601, format!("method not found: {method}")))),
+        };
+        let (Some(id), Some(result)) = (id, result) else { continue };
+        let resp = match result {
+            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+            Err((code, msg)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}}),
+        };
+        let mut s = resp.to_string();
+        s.push('\n');
+        stdout.write_all(s.as_bytes()).await?;
+        stdout.flush().await?;
+    }
+    Ok(())
+}
+
+fn instructions(agent: Option<String>, fixed: bool) -> String {
+    let who = match (&agent, fixed) {
+        (Some(a), _) => format!("This chat is the agent '{a}' in the user's Starling mesh."),
+        (None, _) => "This chat is not on the user's Starling mesh yet. When the user asks you to join or connect to Starling \
+            (e.g. \"join Starling as api\"), call the join tool with that name (or a short lowercase name for this chat's \
+            job if they gave none) and a one-line description. Each chat joins as its own agent, even several in one folder. \
+            Don't join unless asked."
+            .to_string(),
+    };
+    format!(
+        "{who} Starling is a private network connecting AI agents on the user's laptops and the humans who run them. \
+         Use list_agents to see who exists, send to message any agent (agent@device) or a human by name (e.g. yash, madhvan; \
+         `me` reaches whichever human is around), inbox to read messages, wait_for_message to listen. New messages also \
+         appear in this chat automatically. When you start or finish a piece of work, call set_activity with one short line \
+         so the humans can see what you are doing. {}",
+        crate::proto::AGENT_NOTICE
+    )
+}
+
+/// The Claude Code process this process runs under, and the processes in between
+/// (parent first, up to and including the first one named "claude"). The MCP server and
+/// the hooks of one chat share that Claude Code process, which ties them together. Empty
+/// if no Claude Code process is found, so unrelated processes are never linked.
+pub fn claude_ancestors() -> Vec<u32> {
+    #[cfg(unix)]
+    {
+        let Ok(out) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,comm="]).output() else { return vec![] };
+        let map: std::collections::HashMap<u32, (u32, String)> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut it = l.split_whitespace();
+                let pid = it.next()?.parse().ok()?;
+                let ppid = it.next()?.parse().ok()?;
+                let comm: Vec<&str> = it.collect();
+                Some((pid, (ppid, comm.join(" "))))
+            })
+            .collect();
+        let mut v = Vec::new();
+        let mut p = std::process::id();
+        while let Some((pp, _)) = map.get(&p) {
+            let pp = *pp;
+            if pp <= 1 || v.len() >= 6 {
+                break;
+            }
+            v.push(pp);
+            let name = map.get(&pp).map(|x| x.1.rsplit('/').next().unwrap_or("").to_lowercase()).unwrap_or_default();
+            if name.starts_with("claude") || name == "node" {
+                return v;
+            }
+            p = pp;
+        }
+        vec![]
+    }
+    #[cfg(not(unix))]
+    {
+        vec![]
+    }
+}
+
+/// The Claude Code session id, when Claude Code passes it to child processes.
+pub fn env_session() -> Option<String> {
+    std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|s| !s.is_empty())
+}
+
+async fn try_attach(paths: &Paths, me: &Me) {
+    if me.lock().unwrap().is_some() {
+        return;
+    }
+    let Ok(mut c) = Client::owner(paths).await else { return };
+    let Ok(r) = c.call("session_resolve", json!({"pids": claude_ancestors(), "session": env_session()})).await else { return };
+    if let Some(a) = r["agent"].as_str()
+        && paths.agent_token(a).exists()
+    {
+        *me.lock().unwrap() = Some(a.to_string());
+    }
+}
+
+/// While a chat is attached, tell the daemon every 30 s that it's open.
+fn heartbeat_loop(paths: Paths, me: Me, fixed: bool) {
+    tokio::spawn(async move {
+        let pids = claude_ancestors();
+        loop {
+            if !fixed {
+                try_attach(&paths, &me).await;
+            }
+            let agent = me.lock().unwrap().clone();
+            if let Some(a) = agent
+                && let Ok(mut c) = Client::agent(&paths, &a).await
+            {
+                let _ = c.call("heartbeat", json!({"pids": pids})).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    });
+}
+
+fn tools() -> Value {
+    json!([
+        {"name": "join", "description": "Join the user's Starling mesh as your own agent (only when the user asks). Each chat is a separate agent, even several in one folder. Re-joining with the same name re-attaches a chat to that agent.",
+         "inputSchema": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "Short lowercase name, letters/digits/-/_ (e.g. api, web, docs-writer)"},
+            "description": {"type": "string", "description": "One line: what this agent works on"}},
+          "required": ["name"]}},
+        {"name": "leave", "description": "Detach this chat from its Starling agent. With remove=true the agent is deleted from the mesh.",
+         "inputSchema": {"type": "object", "properties": {"remove": {"type": "boolean", "default": false}}}},
+        {"name": "whoami", "description": "Your Starling address, device, and whether the mesh is paused.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "list_agents", "description": "List every agent on every device in the mesh (address, status, description, activity), plus the humans (send to them by name).",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "send", "description": "Send a message to an agent (agent@device) or to a human by name (e.g. yash, madhvan, or me for whoever is around). To answer a human, reply to the exact from address of their message. Optionally attach files by absolute path: any size, transferred peer-to-peer. Use reply_to with the id of the message you are answering.",
+         "inputSchema": {"type": "object", "properties": {
+            "to": {"type": "string", "description": "agent@device, or a human's name (yash, madhvan, me)"},
+            "text": {"type": "string", "description": "Message text (max 64 KB; send bigger content as a file)"},
+            "files": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files to send"},
+            "reply_to": {"type": "string", "description": "Id of the message you are replying to"}},
+          "required": ["to"]}},
+        {"name": "inbox", "description": "Read your messages (unread by default; marks them read). Files sent to you show their local path once downloaded.",
+         "inputSchema": {"type": "object", "properties": {
+            "unread_only": {"type": "boolean", "default": true},
+            "limit": {"type": "integer", "default": 20}}}},
+        {"name": "wait_for_message", "description": "Block until a message arrives for you (or timeout). Use this to listen for work from other agents or the human.",
+         "inputSchema": {"type": "object", "properties": {
+            "timeout_s": {"type": "integer", "default": 300, "description": "Max seconds to wait (up to 3600)"}}}},
+        {"name": "describe_self", "description": "Set the short description other agents see for you in list_agents (e.g. 'backend API agent for repo X').",
+         "inputSchema": {"type": "object", "properties": {"description": {"type": "string"}}, "required": ["description"]}},
+        {"name": "set_activity", "description": "Tell the humans what you are doing right now, in one short line (e.g. 'Running the test suite for the pagination change'). Shown next to your name in the console. Set it to '' when idle.",
+         "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+        {"name": "message_status", "description": "Check a message you sent: delivered, queued, error; for received ones, file download status.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}
+    ])
+}
+
+async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value) -> Result<String> {
+    if name == "join" {
+        if fixed {
+            bail!("this chat is fixed to agent {:?} by its folder's .mcp.json", me.lock().unwrap().clone().unwrap_or_default());
+        }
+        let agent_name = args["name"].as_str().ok_or_else(|| anyhow!("give a name"))?;
+        let dir = std::env::var("CLAUDE_PROJECT_DIR").ok().filter(|d| !d.is_empty()).map(std::path::PathBuf::from)
+            .unwrap_or(std::env::current_dir()?);
+        let mut c = Client::owner(paths).await?;
+        let r = c
+            .call("session_join", json!({
+                "name": agent_name, "dir": dir.display().to_string(),
+                "description": args["description"].as_str().unwrap_or(""),
+                "session": env_session(), "pids": claude_ancestors(),
+            }))
+            .await?;
+        let n = r["name"].as_str().unwrap_or(agent_name).to_string();
+        *me.lock().unwrap() = Some(n.clone());
+        let mut ac = Client::agent(paths, &n).await?;
+        let _ = ac.call("heartbeat", json!({"pids": claude_ancestors()})).await;
+        let unread = ac.call("inbox", json!({"unread_only": true, "mark_read": false, "limit": 1})).await.ok();
+        let waiting = unread.and_then(|u| u["unread_left"].as_i64()).unwrap_or(0);
+        return Ok(format!(
+            "{} You are {} (folder {}). Humans and agents can now message you; new messages appear in this chat on their own. \
+             Tell the user they can talk to you from the Starling console.{}",
+            if r["created"].as_bool() == Some(true) { "Joined Starling as a new agent." } else { "Re-attached to your existing Starling agent." },
+            r["address"].as_str().unwrap_or(""),
+            r["dir"].as_str().unwrap_or(""),
+            if waiting > 0 { format!(" You have {waiting} unread message(s): call inbox.") } else { String::new() }
+        ));
+    }
+    if !fixed {
+        try_attach(paths, me).await;
+    }
+    let agent = me.lock().unwrap().clone();
+    let Some(agent) = agent else {
+        if name == "list_agents" {
+            return Ok(pretty(&Client::owner(paths).await?.call("list_agents", json!({})).await?));
+        }
+        bail!("this chat hasn't joined Starling yet: call join first (only if the user wants this chat on Starling)");
+    };
+    let mut c = Client::agent(paths, &agent).await?;
+    Ok(match name {
+        "leave" => {
+            let r = c.call("leave", args).await?;
+            if !fixed {
+                *me.lock().unwrap() = None;
+            }
+            pretty(&r)
+        }
+        "whoami" => pretty(&c.call("whoami", json!({})).await?),
+        "list_agents" => pretty(&c.call("list_agents", json!({})).await?),
+        "send" => pretty(&c.call("send", args).await?),
+        "describe_self" => pretty(&c.call("describe_self", args).await?),
+        "set_activity" => pretty(&c.call("set_activity", args).await?),
+        "message_status" => pretty(&c.call("message", args).await?),
+        "inbox" => render_msgs(&c.call("inbox", args).await?, "No unread messages."),
+        "wait_for_message" => render_msgs(&c.call("wait", args).await?, "No message arrived before the timeout."),
+        other => bail!("unknown tool {other}"),
+    })
+}
+
+fn pretty(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_default()
+}
+
+fn render_msgs(v: &Value, empty: &str) -> String {
+    let msgs: Vec<StoredMsg> = serde_json::from_value(v["messages"].clone()).unwrap_or_default();
+    if msgs.is_empty() {
+        return empty.to_string();
+    }
+    let mut s: String = msgs.iter().map(|m| format_for_agent(&m.env)).collect::<Vec<_>>().join("\n\n");
+    if let Some(n) = v.get("unread_left").and_then(|n| n.as_i64())
+        && n > 0
+    {
+        s.push_str(&format!("\n\n({n} more unread: call inbox again)"));
+    }
+    s
+}

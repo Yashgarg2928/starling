@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="referrer" content="no-referrer">
+<title>Starling</title>
+<style>
+  html,body{margin:0;min-height:100%;background:#0b0d12;color:#e9ecf2;font:16px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+  main{max-width:420px;margin:0 auto;padding:calc(48px + env(safe-area-inset-top)) 24px 48px}
+  h1{font-size:30px;margin:0 0 8px;letter-spacing:-.4px}
+  p{color:#8a92a6;margin:0 0 16px}
+  input{width:100%;box-sizing:border-box;height:50px;border-radius:12px;border:1px solid #232836;background:#191d26;color:#e9ecf2;font:16px inherit;padding:0 14px;outline:none}
+  button{width:100%;height:50px;margin-top:10px;border:0;border-radius:12px;background:#e9ecf2;color:#0b0d12;font:600 16px -apple-system,system-ui,sans-serif}
+  ol{color:#8a92a6;padding-left:20px} li{margin:6px 0} code{background:#191d26;border-radius:6px;padding:1px 6px;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Starling</h1>
+  <p>Your agents, from your phone. Each team has its own private link.</p>
+  <ol>
+    <li>On your laptop, open the Starling console and tap your name, then <b>Sign in on another phone</b>.</li>
+    <li>Scan the QR code with this phone's camera. It opens your team's link and signs you in.</li>
+    <li>In Safari, tap Share, then <b>Add to Home Screen</b>.</li>
+  </ol>
+  <p>Or paste your team's link (it looks like <code>.../m/1a2b...</code>):</p>
+  <form id="f"><input id="u" placeholder="Paste your Starling link" autocapitalize="off" autocorrect="off"><button>Open</button></form>
+  <p style="margin-top:28px;font-size:14px">Set up Starling on a laptop: see SETUP.md in the Starling repository.</p>
+</main>
+<script>
+  // Remember the team link on this phone, so the home-screen icon goes straight there.
+  const saved = localStorage.getItem('starling_mesh');
+  if (saved && location.hash !== '#stay') location.replace(saved);
+  document.getElementById('f').addEventListener('submit', e => {
+    e.preventDefault();
+    const m = document.getElementById('u').value.match(/\/m\/([0-9a-f]{32})/);
+    if (!m) return alert('That doesn\'t look like a Starling link.');
+    location.href = '/m/' + m[1] + '/';
+  });
+</script>
+</body>
+</html>
