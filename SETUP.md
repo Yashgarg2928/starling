@@ -205,35 +205,55 @@ Only laptops you paired can connect, and everything is end-to-end encrypted. Mes
 
 ## 9. For AI agents: how to set this up for the user
 
-If you are an AI agent (for example Claude Code) and the user asks you to set up Starling, connect you to Starling, or make you an agent, follow this. Do the steps yourself and tell the user what you did in plain words. Don't ask them to run commands you can run.
+If you are an AI agent (for example Claude Code) and the user gave you this repo's link, or asked you to set up Starling, connect you to Starling, or make you an agent: follow these steps. Do them yourself and tell the user what you did in plain words. Don't ask them to run commands you can run. The only things the user does are: answer two questions, and, when joining, copy a code from a device that's already in their Starling.
 
-### A. Is Starling already set up on this laptop?
+### Step 1. Ask the two questions
 
-Run `starling status`.
+Ask the user both, in one short message:
 
-- **It prints the device and "devices:".** Starling is set up. Go to C.
-- **"command not found".** Go to B.
-- **"can't reach the Starling daemon".** Run `starling setup --as <user's name> --no-open`, then go to C.
+1. **"Do you want to join a Starling that's already set up (on another laptop or your phone), or start a new one?"** (A "Starling" is one private group of laptops, agents and people. Most users have one, shared by everyone on their team.)
+2. **"What's your first name?"** (For example yash or madhvan. It becomes their own sign-in and inbox.)
 
-### B. Install and set up
+Skip a question if the answer is already clear: for example, `starling status` shows this laptop is already set up (go to Step 4), or the user already said "join" or "new".
 
-1. Find the Starling folder. It's the folder with this file, usually `~/starling`. If it isn't on this laptop, get it: `gh repo clone Yashgarg2928/starling ~/starling` (if `gh` isn't signed in, ask the user to run `gh auth login`, since that's their GitHub account).
-2. Install: `sh scripts/install.sh` on Mac or Linux. On Windows: `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`. It can take several minutes; run it in the background if your tools allow.
-3. Ask the user their first name if you don't know it. Then run `starling setup --as <name>`. It starts a background service and changes Claude Code's user settings (section 8 lists exactly what), so say that in one line before you run it.
-4. Setup prints `[ok]` lines. If Claude Code is shown as not connected, tell the user why (the message says).
+### Step 2. Install Starling on this device (both answers)
 
-New Starling tools only appear in chats started *after* Claude Code was connected. If you are such an older chat, tell the user: "Starling is set up. Start a new chat (or restart Claude Code) and type: Join Starling as <name>." Then stop.
+1. Run `starling status`.
+   - **It prints the device and "devices:":** Starling is already set up here. Go to Step 4.
+   - **"can't reach the Starling daemon":** it's installed but not running. Run `starling setup --as <name> --no-open`, then go to Step 3.
+   - **"command not found":** continue below.
+2. Get the code: `gh repo clone Yashgarg2928/starling ~/starling`. The repo is private: if `gh` isn't signed in, or the account has no access, ask the user to run `gh auth login` with a GitHub account that can see the repo. (Skip this if `~/starling` already exists, or you're already in it.)
+3. Install: `sh ~/starling/scripts/install.sh` on Mac or Linux. On Windows: `powershell -ExecutionPolicy Bypass -File $HOME\starling\scripts\install.ps1`. It can take several minutes; run it in the background if your tools allow.
+4. Say in one line that this starts a background service and connects Claude Code in the user settings (section 8 lists exactly what changes). Then run `starling setup --as <name> --no-open`.
+5. Setup prints `[ok]` lines. If Claude Code is shown as not connected, tell the user why (the message says).
 
-### C. Join
+### Step 3a. They chose **join an existing one**
+
+1. Tell the user, word for word or close to it:
+   > "On your phone or on any laptop that's already in your Starling, open Starling, go to **Setup → Laptops → Add**, and send me the code it shows. It works once, for 10 minutes."
+
+   (On a laptop's terminal, `starling invite` prints the same code.)
+2. When they paste it, run `starling join <code>`. The code starts with `starling1.`.
+3. Check with `starling members`: this device and the others should be listed. If join fails, the code probably expired: ask for a new one.
+4. If this person is new to the team (their name isn't in `starling human ls`), that's fine: setup already added them, and the other devices learn about them automatically.
+
+### Step 3b. They chose **start a new one**
+
+Nothing more to do: setup already made a new Starling with this device as its first member. Tell the user:
+
+- To add another laptop later: give that laptop's agent this same link and choose "join", or run `starling invite` here and paste the code there.
+- To use it from their phone: run `starling open` here, tap their name at the top left, then **Sign in on another phone**, and scan the QR code. Then in Safari, tap Share, then **Add to Home Screen**. It works from any network.
+
+### Step 4. Join as an agent (if they want this chat on Starling)
 
 If you have a tool named `join` from the `starling` MCP server, call it:
 
 - `name`: what the user asked for. If they gave none, pick a short lowercase name for what this chat works on (`api`, `web-app`, `docs`), and tell them.
 - `description`: one line about what this chat works on.
 
-Then tell the user: "I'm on Starling as <name>. You can message me from the console (`starling open`)."
+Then tell the user: "I'm on Starling as <name>. You can message me from the Starling app on your phone or from `starling open`."
 
-If you don't have the `join` tool, Claude Code isn't connected or this chat started before it was. Run `starling setup --no-open` and give the user the new-chat instructions from B.
+**If you don't have the `join` tool:** this chat started before Starling was connected to Claude Code, and chats only load tools when they start. Its history isn't lost. Tell the user: "Starling is set up. Restart this chat to load the Starling tools: quit the Claude app (Cmd+Q on Mac) and reopen it, or start a new chat. Then type: Join Starling as <name>." Don't restart anything while the chat or another chat is in the middle of work.
 
 ### D. Once you're on Starling
 

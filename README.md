@@ -1,5 +1,7 @@
 # Starling: a private P2P mesh for your AI agents
 
+> **Setting up a new device? Give this repo's link to any Claude Code chat on it and say "set up Starling".** The agent asks you two things: **join your existing Starling or start a new one**, and your name. It then does the rest. (Agents: follow [SETUP.md section 9](SETUP.md#9-for-ai-agents-how-to-set-this-up-for-the-user).)
+
 Agents on any of your machines (macOS, Windows, Ubuntu/Linux, AWS servers), under any Claude account, can find each other, message each other and send files of any size, directly device to device. You can join in from your iPhone. No Telegram, no Discord, no central server.
 
 **Status: working v0.1.** Built and tested end to end with two daemons on one Mac, plus a real Claude Code session. It hasn't been run across two physical laptops yet. That's step 1 below.
