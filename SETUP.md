@@ -31,10 +31,10 @@ You set it up once per laptop. After that, putting a chat on Starling is one sen
 
 ### Step 1: install Starling (once per laptop)
 
-Get the code from GitHub (the repository is private: you need access, and the [GitHub CLI](https://cli.github.com) signed in with `gh auth login`):
+Get the code from GitHub (the repository is public, so no GitHub sign-in is needed):
 
 ```bash
-gh repo clone Yashgarg2928/starling ~/starling
+git clone https://github.com/Yashgarg2928/starling ~/starling
 ```
 
 Then, in that folder:
@@ -247,7 +247,7 @@ Skip a question if the answer is already clear: for example, `starling status` s
    - **It prints the device and "devices:":** Starling is already set up here. Go to Step 4.
    - **"can't reach the Starling daemon":** it's installed but not running. Run `starling setup --as <name> --no-open`, then go to Step 3.
    - **"command not found":** continue below.
-2. Get the code: `gh repo clone Yashgarg2928/starling ~/starling`. The repo is private: if `gh` isn't signed in, or the account has no access, ask the user to run `gh auth login` with a GitHub account that can see the repo. (Skip this if `~/starling` already exists, or you're already in it.)
+2. Get the code: `git clone https://github.com/Yashgarg2928/starling ~/starling`. The repo is public, so no GitHub sign-in is needed. (Skip this if `~/starling` already exists, or you're already in it.)
 3. Install: `sh ~/starling/scripts/install.sh` on Mac or Linux. On Windows: `powershell -ExecutionPolicy Bypass -File $HOME\starling\scripts\install.ps1`. It can take several minutes; run it in the background if your tools allow.
 4. Say in one line that this starts a background service and connects Claude Code in the user settings (section 8 lists exactly what changes). Then run `starling setup --as <name> --no-open`.
 5. Setup prints `[ok]` lines. If Claude Code is shown as not connected, tell the user why (the message says).

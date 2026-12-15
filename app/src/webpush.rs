@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(decrypt(&body, &ua, &auth).unwrap(), b"hello");
 
         let k = new_secret();
-        let h = vapid_header("https://web.push.apple.com/QGuQyavXutnMH", &k, "https://<your-relay>.pages.dev").unwrap();
+        let h = vapid_header("https://web.push.apple.com/QGuQyavXutnMH", &k, "https://relay.example").unwrap();
         let t = h.strip_prefix("vapid t=").unwrap().split(", k=").next().unwrap();
         let parts: Vec<&str> = t.split('.').collect();
         let claims: serde_json::Value = serde_json::from_slice(&unb64u(parts[1]).unwrap()).unwrap();

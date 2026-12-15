@@ -994,7 +994,9 @@ impl Daemon {
         use crate::webpush as wp;
         let sk = p256::SecretKey::from_slice(&wp::unb64u(&k.private)?).map_err(|_| anyhow!("bad VAPID key"))?;
         let body = wp::encrypt(payload, &wp::unb64u(&s.p256dh)?, &wp::unb64u(&s.auth)?)?;
-        let auth = wp::vapid_header(&s.endpoint, &sk, "https://<your-relay>.pages.dev")?;
+        // VAPID contact: the mesh's relay site (push services want a URL or mailto).
+        let subject = self.relay_config().map(|(u, ..)| u).unwrap_or_else(|| "mailto:starling@localhost".into());
+        let auth = wp::vapid_header(&s.endpoint, &sk, &subject)?;
         let r = self
             .http
             .post(&s.endpoint)
