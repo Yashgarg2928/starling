@@ -56,6 +56,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 #[cfg(unix)]
 pub async fn serve(d: Arc<Daemon>) -> Result<()> {
+    if let Err(e) = default_auto_wake(&d) {
+        tracing::warn!("auto-wake defaults: {e:#}");
+    }
     use tokio::net::UnixListener;
     let sock = d.paths.socket();
     let _ = std::fs::remove_file(&sock);
@@ -72,6 +75,9 @@ pub async fn serve(d: Arc<Daemon>) -> Result<()> {
 
 #[cfg(windows)]
 pub async fn serve(d: Arc<Daemon>) -> Result<()> {
+    if let Err(e) = default_auto_wake(&d) {
+        tracing::warn!("auto-wake defaults: {e:#}");
+    }
     use tokio::net::windows::named_pipe::ServerOptions;
     let name = d.paths.pipe_name();
     // first_pipe_instance: fail instead of sharing the name with another process
@@ -421,6 +427,8 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             if session.is_some() {
                 d.store.set_agent_session(&name, session.as_deref())?;
             }
+            // Wake this chat even when it isn't running (see default_auto_wake).
+            default_auto_wake(d)?;
             d.heartbeat(&name);
             if let Some(pids) = p.get("pids").and_then(|v| v.as_array()) {
                 d.link_pids(pids.iter().filter_map(|v| v.as_u64()).map(|v| v as u32), Some(&name), None);
@@ -461,6 +469,9 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             if let Some(w) = p.get("auto_wake").and_then(|v| v.as_bool()) {
                 let spawn = if w { Some(wake_command(d, &a, s(p, "permission_mode").as_deref())?) } else { None };
                 d.store.set_agent_spawn(&name, spawn.as_deref())?;
+                // Remember an explicit "off", so it isn't turned back on by default.
+                let off = format!("auto_wake_off:{name}");
+                if w { d.store.del(&off)? } else { d.store.set(&off, "1")? }
             }
             d.push_directory().await;
             json!("saved")
@@ -557,7 +568,19 @@ pub async fn remove_agent(d: &Arc<Daemon>, name: &str) -> Result<()> {
 
 /// The command that wakes an agent whose chat is closed: it resumes that exact Claude Code
 /// chat headlessly (`claude -p --resume`), or starts a fresh one if the agent has no chat.
-fn wake_command(d: &Daemon, a: &LocalAgent, mode: Option<&str>) -> Result<String> {
+/// Turn auto-wake on for chats that joined and never had it turned off: when a message
+/// arrives and the chat isn't running (laptop or Claude app restarted, chat closed),
+/// Starling resumes that same conversation headlessly, and its answer is sent back.
+pub fn default_auto_wake(d: &Daemon) -> Result<()> {
+    for a in d.store.agents()? {
+        if a.claude_session.is_some() && a.spawn.is_none() && d.store.get(&format!("auto_wake_off:{}", a.name))?.is_none() {
+            d.store.set_agent_spawn(&a.name, Some(&wake_command(d, &a, None)?))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn wake_command(d: &Daemon, a: &LocalAgent, mode: Option<&str>) -> Result<String> {
     let mode = mode.unwrap_or("acceptEdits");
     if !["default", "acceptEdits", "auto", "bypassPermissions", "plan", "dontAsk"].contains(&mode) {
         bail!("unknown permission mode {mode}");
@@ -569,9 +592,11 @@ fn wake_command(d: &Daemon, a: &LocalAgent, mode: Option<&str>) -> Result<String
     // Windows: the prompt arrives on stdin.
     Ok(if cfg!(windows) {
         let resume = if a.claude_session.is_some() { " --resume %STARLING_SESSION%" } else { "" };
-        format!("{claude} -p{resume} --permission-mode {mode}")
+        format!("{claude} -p{resume} --permission-mode {mode} --allowedTools mcp__starling")
     } else {
-        format!("{claude} -p \"$STARLING_PROMPT\" ${{STARLING_SESSION:+--resume \"$STARLING_SESSION\"}} --permission-mode {mode}")
+        format!(
+            "{claude} -p \"$STARLING_PROMPT\" ${{STARLING_SESSION:+--resume \"$STARLING_SESSION\"}} --permission-mode {mode} --allowedTools mcp__starling"
+        )
     })
 }
 

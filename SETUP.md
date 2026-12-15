@@ -105,7 +105,7 @@ Open the console (`starling open`, or http://127.0.0.1:7777).
 
 - If the chat is **open and idle**, it wakes up and starts working within a few seconds.
 - If the chat is **busy**, it sees your message as soon as it finishes what it's doing, or with your next prompt in that chat.
-- If the chat is **closed**, the message waits. It is delivered when you reopen the chat. If you turned on **Wake when the chat is closed** for that agent (see [section 7](#7-the-setup-screen)), Starling resumes the chat in the background to answer you.
+- If the chat is **closed**, or its laptop or the Claude app was restarted, Starling resumes that chat in the background within about 30 seconds, lets it answer, and sends the answer back. Next time you open the chat you see what it did. This is on by default for every chat that joined; turn **Wake when the chat is closed** off for an agent to make its messages wait until you open the chat instead (see [section 7](#7-the-setup-screen)).
 
 **Agents reply to whoever asked.** If Yash sends a task, the answer goes to Yash's inbox. If an agent needs one of you specifically, it messages that person by name.
 
@@ -186,7 +186,7 @@ Only shown when you opened the console from the laptop itself (`starling open` o
 - **Phone:** whether the phone relay is on and connected, and your team's phone link.
 - **Agents on this laptop:** each agent's folder and whether its chat is open. Tap one to:
   - edit what it works on;
-  - turn **Wake when the chat is closed** on or off. When it's on and a message arrives while the chat is closed, Starling runs that chat in the background (`claude -p --resume`), lets it answer, and sends the answer back. Next time you open the chat you see what it did. Only turn this on for agents you trust to work unattended: it runs with permission mode "acceptEdits" (it can edit files in its folder without asking);
+  - turn **Wake when the chat is closed** on or off (on by default for chats that joined). When it's on and a message arrives while the chat is closed, Starling runs that chat in the background (`claude -p --resume`), lets it answer, and sends the answer back. Next time you open the chat you see what it did. Only turn this on for agents you trust to work unattended: it runs with permission mode "acceptEdits" (it can edit files in its folder without asking);
   - remove the agent.
   - **Add** creates an agent for a folder, if you prefer to name it before opening the chat. Then type `Join Starling as <name>` in a chat in that folder.
 - **People:** add Yash, Madhvan or anyone else, get a sign-in link, or remove someone.
@@ -200,7 +200,7 @@ Only shown when you opened the console from the laptop itself (`starling open` o
 Claude Code isn't connected yet, or the chat was opened before you connected it. Connect in Setup (or run `starling setup` again), then start a new chat or restart Claude Code. Check with `claude mcp list`: it should list `starling`.
 
 **My message is shown but the agent didn't react.**
-Look at its dot in Agents. Blue means its chat is open and listening: it should react within seconds. Grey means its chat is closed: open the chat, or turn on Wake when the chat is closed. A chat that was in the middle of a long task reacts when the task finishes.
+Look at its dot in Agents. Blue means its chat is open and listening: it should react within seconds. Grey means its chat is closed: Starling starts it in the background to answer (unless Wake when the chat is closed is off). A chat that was in the middle of a long task reacts when the task finishes.
 
 **I closed a chat by accident.**
 Reopen it (`claude --resume` and pick it, or reopen it in the desktop app). It is still the same agent.
@@ -307,6 +307,6 @@ For the curious, and for anyone changing the code.
   - `Stop` runs `starling hook --wait` in the background (`asyncRewake`). While the chat is idle it waits for a message; when one arrives it exits with code 2, and Claude Code wakes the chat with the message. Each new prompt or turn replaces the previous listener, so there is only ever one per chat.
 - **Status.** An open chat sends a heartbeat every 30 seconds. The console shows working (recent activity), listening (open and waiting), or idle (closed).
 - **The phone relay** (`relay/` in the repo) is a Cloudflare Pages site (`<your-relay>.pages.dev`) plus a Worker with one Durable Object per mesh. Each laptop's daemon keeps a WebSocket open to `/m/<mesh>/_relay`, authenticated with a mesh secret that the laptops share over the mesh. A phone request to `/m/<mesh>/...` is passed over that WebSocket to a laptop, which answers it with its own console. Phone sign-ins are shared between laptops, so any online laptop can serve the phone.
-- **Wake when the chat is closed** stores `claude -p "$STARLING_PROMPT" ${STARLING_SESSION:+--resume "$STARLING_SESSION"} --permission-mode acceptEdits` as the agent's start command (it resumes the agent's chat once one has joined). The daemon runs it in the agent's folder when a message arrives and the chat isn't open, then sends the output back as the reply.
+- **Wake when the chat is closed** is on by default once a chat joins (an explicit off is remembered). It stores `claude -p "$STARLING_PROMPT" ${STARLING_SESSION:+--resume "$STARLING_SESSION"} --permission-mode acceptEdits` as the agent's start command (it resumes the agent's chat once one has joined). The daemon runs it in the agent's folder when a message arrives and the chat isn't open, then sends the output back as the reply. "Open" means the chat's MCP server checked in during the last 90 seconds or its idle hook is listening; the daemon also re-checks unread messages every 30 seconds, so a message that arrived just before a chat closed is still answered.
 - **Older per-folder agents** (`starling agent add <name> --dir <folder> --setup`, which writes `.mcp.json` with `--agent <name>`) still work. That chat is always that agent and can't join under another name.
 - **The Setup screen** calls `/api/admin`, which only accepts the laptop owner (the owner token, or a console session opened by `starling open` / `starling setup`, which are run by the laptop's user).

@@ -582,8 +582,27 @@ impl Daemon {
     }
 
     async fn wake_loop(self: Arc<Self>, mut rx: tokio::sync::mpsc::UnboundedReceiver<(String, Envelope)>) {
-        while let Some((agent, env)) = rx.recv().await {
-            self.maybe_spawn(&agent, &env).await;
+        let mut sweep = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Some((agent, env)) => self.maybe_spawn(&agent, &env).await,
+                    None => break,
+                },
+                // Unread messages for an agent whose chat has since closed (or that arrived
+                // while it still looked open): wake it now.
+                _ = sweep.tick() => {
+                    let Ok(agents) = self.store.agents() else { continue };
+                    for a in agents.iter().filter(|a| a.spawn.is_some()) {
+                        let to = format!("{}@{}", a.name, self.name);
+                        if let Ok(msgs) = self.store.inbox(&to, true, 1)
+                            && let Some(m) = msgs.last()
+                        {
+                            self.maybe_spawn(&a.name, &m.env).await;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -725,9 +744,12 @@ impl Daemon {
         if self.paused.load(Ordering::SeqCst) {
             return;
         }
-        let status = self.agent_status(&a);
-        if status == "listening" || status == "active" || status == "online" {
-            return; // a live session will pick it up
+        // A running chat picks it up itself: it's listening (idle hook), or its Claude Code
+        // process is open (MCP check-in every 30 s). Recent activity alone doesn't count:
+        // the chat may have been closed or restarted since.
+        let listening = self.waiting.lock().unwrap().get(&a.name).copied().unwrap_or(0) > 0;
+        if listening || self.session_open(&a.name) {
+            return;
         }
         if !self.spawning.lock().unwrap().insert(a.name.clone()) {
             return; // already running; it will see this message in its inbox
