@@ -4,7 +4,7 @@ Starling is one program, `starling`, built for each platform. Every machine work
 
 | Platform | Builds | Status |
 |---|---|---|
-| macOS (Apple Silicon, Intel) | `starling-macos-arm64`, `-x86_64` | Tested end to end |
+| macOS (Apple Silicon) | `starling-macos-arm64` | Tested end to end |
 | Linux: Ubuntu, Debian, Amazon Linux, any distro (x86_64, ARM64/Graviton) | `starling-linux-x86_64`, `-arm64` (static, no dependencies) | Code written; first compile and test pending (build workflow) |
 | Windows 10/11, Windows Server 2019+ (x64, ARM64) | `starling-windows-x86_64.exe`, `-arm64.exe` | Code written; first compile and test pending (build workflow) |
 
