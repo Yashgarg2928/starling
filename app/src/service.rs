@@ -116,6 +116,8 @@ fn macos_install(paths: &Paths, exe: &Path, custom_home: bool, now: bool) -> Res
     std::fs::write(&plist, body)?;
     println!("Wrote {}", plist.display());
     if now {
+        // Already loaded (an update): unload first, so the new binary is what runs.
+        let _ = Command::new("launchctl").arg("unload").arg(&plist).output();
         run(Command::new("launchctl").arg("load").arg("-w").arg(&plist))?;
         println!("Started. It will also start at every login. Log: {}", paths.log().display());
     } else {
@@ -168,7 +170,9 @@ fn linux_install(paths: &Paths, exe: &Path, custom_home: bool, now: bool) -> Res
     }
     if now {
         run(Command::new("systemctl").args(["--user", "daemon-reload"]))?;
-        run(Command::new("systemctl").args(["--user", "enable", "--now", "starling"]))?;
+        run(Command::new("systemctl").args(["--user", "enable", "starling"]))?;
+        // restart, not start: after an update the running daemon must pick up the new binary.
+        run(Command::new("systemctl").args(["--user", "restart", "starling"]))?;
         println!("Started. Logs: journalctl --user -u starling -f");
     } else {
         println!(
@@ -235,6 +239,8 @@ fn windows_install(paths: &Paths, exe: &Path, custom_home: bool, now: bool) -> R
     let create = format!("schtasks /Create /TN Starling /XML \"{}\" /F", file.display());
     if now {
         run(Command::new("schtasks").args(["/Create", "/TN", "Starling", "/XML"]).arg(&file).arg("/F"))?;
+        // Stop a running daemon first (an update), so the new binary is what runs.
+        let _ = Command::new("schtasks").args(["/End", "/TN", "Starling"]).output();
         run(Command::new("schtasks").args(["/Run", "/TN", "Starling"]))?;
         println!("Started. It will also start at every logon. Log: {}", paths.log().display());
     } else {
