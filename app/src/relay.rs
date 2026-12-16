@@ -67,9 +67,10 @@ struct Pending {
 
 async fn session(d: &Arc<Daemon>, url: &str, mesh: &str, secret: &str) -> Result<()> {
     let ws_url = format!(
-        "{}/m/{mesh}/_relay?device={}",
+        "{}/m/{mesh}/_relay?device={}&rev={}",
         url.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1),
-        d.name
+        d.name,
+        crate::proto::CONSOLE_REV
     );
     let mut req = ws_url.as_str().into_client_request()?;
     req.headers_mut().insert("Authorization", HeaderValue::from_str(&format!("Bearer {secret}"))?);

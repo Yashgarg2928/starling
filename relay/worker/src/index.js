@@ -54,6 +54,8 @@ export class Mesh {
     if (request.headers.get("Upgrade") !== "websocket") return new Response("expected a WebSocket", { status: 426 });
     const secret = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
     const device = (url.searchParams.get("device") || "").slice(0, 60);
+    // Console revision this laptop serves (older laptops send none = 0).
+    const rev = parseInt(url.searchParams.get("rev") || "0", 10) || 0;
     if (secret.length < 32 || !device) return new Response("missing secret or device", { status: 401 });
     const h = await sha256(secret);
     const known = await this.ctx.storage.get("secret");
@@ -63,12 +65,12 @@ export class Mesh {
     for (const ws of this.ctx.getWebSockets(device)) { try { ws.close(1000, "replaced"); } catch {} }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [device]);
-    pair[1].serializeAttachment({ device, at: Date.now() });
+    pair[1].serializeAttachment({ device, rev, at: Date.now() });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
   laptops() {
-    return this.ctx.getWebSockets().map((ws) => ({ ws, ...(ws.deserializeAttachment() || {}) })).sort((a, b) => b.at - a.at);
+    return this.ctx.getWebSockets().map((ws) => ({ ws, ...(ws.deserializeAttachment() || {}) })).sort((a, b) => (b.rev || 0) - (a.rev || 0) || b.at - a.at);
   }
 
   webSocketMessage(ws, raw) {
@@ -116,7 +118,10 @@ export class Mesh {
     // starling_dev cookie, which browsers also send for <img>/<video>/<audio> and page loads.
     const cookieDev = ((request.headers.get("cookie") || "").match(/(?:^|;\s*)starling_dev=([\w.-]+)/) || [])[1];
     const want = request.headers.get("x-starling-device") || cookieDev;
-    const target = all.find((l) => l.device === want) || all[0];
+    // The page itself (HTML, service worker, icons) needs no sign-in: always serve the newest
+    // console, so a phone tied to a laptop that hasn't updated yet still gets the new screen.
+    // API calls go to the laptop the phone signed in to (its session lives there).
+    const target = (api && all.find((l) => l.device === want)) || all[0];
     const id = crypto.randomUUID();
     const headers = [];
     for (const k of REQ_HEADERS) { const v = request.headers.get(k); if (v) headers.push([k, v]); }
