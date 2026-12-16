@@ -112,7 +112,10 @@ export class Mesh {
     const all = this.laptops();
     const api = path.startsWith("/api/");
     if (!all.length) return page(503, "None of your laptops is online", "Starling runs on your laptops. Open one (and make sure Starling is running), then reload this page.", api);
-    const want = request.headers.get("x-starling-device");
+    // The laptop this phone signed in to: a header from the page's own requests, or the
+    // starling_dev cookie, which browsers also send for <img>/<video>/<audio> and page loads.
+    const cookieDev = ((request.headers.get("cookie") || "").match(/(?:^|;\s*)starling_dev=([\w.-]+)/) || [])[1];
+    const want = request.headers.get("x-starling-device") || cookieDev;
     const target = all.find((l) => l.device === want) || all[0];
     const id = crypto.randomUUID();
     const headers = [];

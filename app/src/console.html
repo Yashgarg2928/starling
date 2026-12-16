@@ -280,6 +280,10 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
 const BASE = (location.pathname.match(/^\/m\/[0-9a-f]{32}/) || [''])[0];
 // Through the relay, ask for the laptop we signed in on (it holds owner-only sessions).
 const DEV_KEY = 'starling_dev';
+// On the phone relay, also keep the laptop in a cookie: <img>/<video>/<audio> can't send the
+// X-Starling-Device header, and without it the relay could send them to another laptop.
+function devCookie(){ const d = BASE && localStorage.getItem(DEV_KEY);
+  if (d && !document.cookie.includes('starling_dev='+d)) document.cookie = `starling_dev=${d}; path=${BASE}/; max-age=31536000; SameSite=Lax; Secure`; }
 if (BASE) localStorage.setItem('starling_mesh', location.origin + BASE + '/');
 // ============ icons (inline SVG, no emoji) ============
 const IC = {
@@ -328,7 +332,7 @@ function stateOf(a){ const st=(a?.status||''); if(/offline/.test(st)) return ['o
 // ============ api ============
 async function api(path, body){
   const opts = {credentials:'same-origin', headers:{'X-Starling':'1'}};
-  const dev = BASE && localStorage.getItem(DEV_KEY); if (dev) opts.headers['X-Starling-Device'] = dev;
+  const dev = BASE && localStorage.getItem(DEV_KEY); if (dev) { opts.headers['X-Starling-Device'] = dev; devCookie(); }
   if (body !== undefined){ opts.method='POST'; opts.headers['Content-Type']='application/json'; opts.body=JSON.stringify(body); }
   const r = await fetch(path, opts);
   if (r.status === 401){ showLogin(); throw new Error('Signed out'); }
@@ -973,6 +977,7 @@ async function boot(){
   if (m){ history.replaceState(null, '', location.pathname + '#/inbox');
     if (m[2]) localStorage.setItem(DEV_KEY, m[2]); // the laptop that made this one-time code
     try{ const r = await api(BASE+'/api/login', {code: m[1]}); if(r.device) localStorage.setItem(DEV_KEY, r.device); }catch(e){ toast(e.message); } }
+  devCookie();
   onRoute();
   await pushInit();
   cursor = 0; await refresh();
