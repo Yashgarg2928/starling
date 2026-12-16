@@ -59,6 +59,28 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .btn.pri{background:var(--text);color:var(--bg)}
 .btn:disabled{opacity:.45}
 .link{color:var(--dim);font-weight:600;font-size:14px;min-height:40px;padding:0 6px;display:inline-flex;align-items:center}
+.media{margin-top:8px;width:min(100%,420px)}
+.media img,.media video{display:block;width:100%;max-height:360px;border-radius:10px;background:#000;object-fit:contain}
+.media img{cursor:zoom-in;background:rgba(255,255,255,.04)}
+.media audio{display:block;width:100%;min-width:240px;height:40px}
+.media .cap{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:12.5px;color:var(--dim)}
+.media .cap .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.media .cap a{color:inherit;display:flex}
+.media .cap svg{width:16px;height:16px}
+.b.out .bub .media .cap{color:rgba(11,13,18,.6)}
+.mthumb{display:inline-flex;align-items:center;gap:8px;margin:8px 8px 0 0;padding:4px;border-radius:10px;background:rgba(255,255,255,.05);font-size:13px;cursor:pointer}
+.mthumb img{width:56px;height:56px;object-fit:cover;border-radius:7px;display:block}
+.mthumb .ic{width:56px;height:56px;border-radius:7px;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+.mthumb .ic svg{width:22px;height:22px}
+.mthumb .n{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:6px}
+#viewer{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
+#viewer.hidden{display:none}
+#viewer .stage{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
+#viewer img,#viewer video{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+#viewer audio{width:min(92vw,480px)}
+#viewer .bar{display:flex;align-items:center;gap:14px;width:100%;max-width:900px;color:#fff;font-size:14px;padding:10px 4px 0}
+#viewer .bar .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#viewer .bar a,#viewer .bar button{color:#fff;font-size:14px}
 .file{display:flex;align-items:center;gap:10px;margin-top:8px;padding:9px 11px;border-radius:10px;background:rgba(255,255,255,.05);font-size:14px}
 .file .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file .z{color:var(--dim);font-size:12.5px}
@@ -247,6 +269,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
     <button data-go="setup" data-admin class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Setup</button>
   </nav>
 </div>
+<div id="viewer" class="hidden"><div class="stage" id="viewerStage"></div><div class="bar"><span class="n" id="viewerName"></span><a id="viewerDl" download>Download</a><button data-act="viewer-close">Close</button></div></div>
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <div id="toast" class="hidden"></div>
 <input type="file" id="filePick" class="hidden" multiple>
@@ -502,9 +525,46 @@ function sync(box, items, key, html, extra){
   }
   for (const el of old.values()) el.remove();
 }
-function filesHtml(m){
-  return (m.attachments||[]).map((a,i)=>`<a class="file" href="${BASE}/api/file?id=${encodeURIComponent(m.id)}&idx=${i}" target="_blank" rel="noopener">${IC.file}<span class="n">${esc(a.name)}</span><span class="z">${size(a.size)}</span>${IC.down}</a>`).join('');
+// Attachments: images, audio and video play right in the chat; other files are a download row.
+function mediaKind(name){
+  const e = (String(name).split('.').pop()||'').toLowerCase();
+  if (['png','jpg','jpeg','gif','webp','avif','bmp','heic'].includes(e)) return 'image';
+  if (['mp4','m4v','mov','webm','mkv'].includes(e)) return 'video';
+  if (['mp3','m4a','aac','wav','ogg','oga','opus','flac'].includes(e)) return 'audio';
+  return '';
 }
+function fileUrl(m, i){ return `${BASE}/api/file?id=${encodeURIComponent(m.id)}&idx=${i}`; }
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+const WAVE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>';
+// inline=false (busy lists that re-render often): small thumbnails that open the viewer.
+function filesHtml(m, inline=true){
+  return (m.attachments||[]).map((a,i)=>{
+    const u = fileUrl(m, i), k = mediaKind(a.name), n = esc(a.name);
+    const open = `data-act="view" data-u="${esc(u)}" data-k="${k}" data-n="${n}"`;
+    if (k && !inline) return `<span class="mthumb" ${open}>${k==='image'?`<img src="${esc(u)}" alt="" loading="lazy">`:`<span class="ic">${k==='video'?PLAY:WAVE}</span>`}<span class="n">${n}</span></span>`;
+    const cap = `<div class="cap"><span class="n">${n}</span><span>${size(a.size)}</span><a href="${esc(u)}" download="${n}" aria-label="Download">${IC.down}</a></div>`;
+    if (k==='image') return `<div class="media"><img src="${esc(u)}" alt="${n}" loading="lazy" ${open}>${cap}</div>`;
+    if (k==='video') return `<div class="media"><video src="${esc(u)}#t=0.1" controls playsinline preload="metadata"></video>${cap}</div>`;
+    if (k==='audio') return `<div class="media"><audio src="${esc(u)}" controls preload="metadata"></audio>${cap}</div>`;
+    return `<a class="file" href="${esc(u)}" target="_blank" rel="noopener">${IC.file}<span class="n">${n}</span><span class="z">${size(a.size)}</span>${IC.down}</a>`;
+  }).join('');
+}
+function openViewer(u, k, n){
+  const st = $('viewerStage');
+  st.innerHTML = k==='video' ? `<video src="${esc(u)}" controls playsinline autoplay></video>`
+    : k==='audio' ? `<audio src="${esc(u)}" controls autoplay></audio>`
+    : `<img src="${esc(u)}" alt="${esc(n)}">`;
+  $('viewerName').textContent = n; $('viewerDl').href = u; $('viewerDl').setAttribute('download', n);
+  $('viewer').classList.remove('hidden');
+}
+function closeViewer(){ $('viewer').classList.add('hidden'); $('viewerStage').innerHTML=''; }
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && !$('viewer').classList.contains('hidden')) closeViewer(); });
+// A video the browser can't play (e.g. some .mkv/.mov codecs): fall back to a download row.
+document.addEventListener('error', e=>{
+  const v = e.target; if (!(v instanceof HTMLMediaElement) || !v.closest('.media')) return;
+  const box = v.closest('.media'), a = box.querySelector('.cap a');
+  if (a) box.outerHTML = `<a class="file" href="${a.getAttribute('href')}" download="${esc(a.getAttribute('download')||'')}">${IC.file}<span class="n">${esc(a.getAttribute('download')||'file')}</span><span class="z">can't play here, download</span>${IC.down}</a>`;
+}, true);
 function autosize(t){ t.style.height='auto'; t.style.height=Math.min(t.scrollHeight, 160)+'px'; }
 
 const MOUNT = {}, UPDATE = {};
@@ -652,7 +712,7 @@ UPDATE.activity = v => {
   const items = l.map(m=>{
     const nm = (a, to) => isHuman(a) ? esc(to && local(a)==='me' ? 'anyone' : humanLabel(a)) : esc(local(a));
     const agent = !isHuman(m.from) ? m.from : m.to;
-    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}</span></div>${m.body?`<div class="t">${esc(m.body)}</div>`:''}${filesHtml(m)}`};
+    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}</span></div>${m.body?`<div class="t">${esc(m.body)}</div>`:''}${filesHtml(m, false)}`};
   });
   if (!items.length) items.push({k:'e', _cls:'empty', h: ui.filter==='files'?'No files yet.':'Nothing yet.'});
   sync($('acList'), items, i=>i.k, i=>i.h);
@@ -800,6 +860,7 @@ async function setupAction(act, el){
 function sheet(html){ $('sheetPanel').innerHTML = html; $('sheet').classList.remove('hidden'); }
 function closeSheet(){ $('sheet').classList.add('hidden'); $('sheetPanel').innerHTML=''; }
 $('sheet').addEventListener('click', e=>{ if(e.target.id==='sheet') closeSheet(); });
+$('viewer').addEventListener('click', e=>{ if(e.target.id==='viewer'||e.target.id==='viewerStage') closeViewer(); });
 // Enter in a one-line field submits the sheet.
 $('sheet').addEventListener('keydown', e=>{ if(e.key==='Enter' && e.target.matches('input.field')){ e.preventDefault(); $('sheetPanel').querySelector('.btn.pri')?.click(); } });
 
@@ -894,6 +955,8 @@ document.addEventListener('click', async e=>{
     case 'newtask': newTaskSheet(); break;
     case 'ntsend': sendNewTask(); break;
     case 'close': closeSheet(); break;
+    case 'view': openViewer(el.dataset.u, el.dataset.k, el.dataset.n); break;
+    case 'viewer-close': closeViewer(); break;
     case 'copy': { const t=el.dataset.t; try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch{ toast('Select the text and copy it'); } break; }
     default: if (act.startsWith('su-')) setupAction(act, el);
   }

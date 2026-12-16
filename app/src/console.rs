@@ -368,14 +368,30 @@ struct FileQ {
 async fn file(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<FileQ>) -> Result<Response, ApiErr> {
     check(&d, &method, &headers)?;
     let (path, name) = d.file_for_console(&q.id, q.idx).await.map_err(|e| (StatusCode::NOT_FOUND, format!("{e:#}")))?;
-    let f = tokio::fs::File::open(&path).await.map_err(|e| err(e.into()))?;
+    let mut f = tokio::fs::File::open(&path).await.map_err(|e| err(e.into()))?;
     let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
-    let stream = tokio_util::io::ReaderStream::new(f);
+    // Byte ranges: browsers need them to seek in audio/video (Safari won't play video without).
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| parse_range(r, len));
+    if headers.contains_key(header::RANGE) && range.is_none() && len > 0 {
+        return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{len}"))]).into_response());
+    }
+    let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
+    let count = if len == 0 { 0 } else { end - start + 1 };
+    if start > 0 {
+        use tokio::io::AsyncSeekExt;
+        f.seek(std::io::SeekFrom::Start(start)).await.map_err(|e| err(e.into()))?;
+    }
+    use tokio::io::AsyncReadExt;
+    let stream = tokio_util::io::ReaderStream::new(f.take(count));
     let safe = name.replace(['"', '\\', '\r', '\n'], "");
-    Ok((
+    let status = if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
+    let content_range = range.map(|(a, b)| format!("bytes {a}-{b}/{len}")).unwrap_or_default();
+    let mut res = (
+        status,
         [
             (header::CONTENT_TYPE, mime(&name).to_string()),
-            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CONTENT_LENGTH, count.to_string()),
+            (header::ACCEPT_RANGES, "bytes".to_string()),
             (header::CONTENT_DISPOSITION, format!("inline; filename=\"{safe}\"")),
             // Never let a downloaded file run as a page on the console's origin.
             (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'".to_string()),
@@ -383,7 +399,32 @@ async fn file(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, 
         ],
         Body::from_stream(stream),
     )
-        .into_response())
+        .into_response();
+    if range.is_some() {
+        res.headers_mut().insert(header::CONTENT_RANGE, content_range.parse().map_err(|e: header::InvalidHeaderValue| err(e.into()))?);
+    }
+    Ok(res)
+}
+
+/// One byte range from a Range header ("bytes=a-b", "bytes=a-", "bytes=-n"), clamped to the file.
+fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = h.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    if len == 0 {
+        return None;
+    }
+    let (start, end) = if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        if n == 0 {
+            return None;
+        }
+        (len.saturating_sub(n), len - 1)
+    } else {
+        let start: u64 = a.parse().ok()?;
+        let end = if b.is_empty() { len - 1 } else { b.parse::<u64>().ok()?.min(len - 1) };
+        (start, end)
+    };
+    (start <= end && start < len).then_some((start, end))
 }
 
 fn mime(name: &str) -> &'static str {
@@ -395,9 +436,17 @@ fn mime(name: &str) -> &'static str {
         "webp" => "image/webp",
         "heic" => "image/heic",
         "pdf" => "application/pdf",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
         "mp4" | "m4v" => "video/mp4",
         "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
         "mp3" => "audio/mpeg",
+        "m4a" | "aac" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
         "zip" => "application/zip",
         // Text-like files (including html/svg, so they can't run as pages) are shown as plain text.
         "txt" | "md" | "log" | "csv" | "json" | "rs" | "ts" | "js" | "py" | "toml" | "yaml" | "yml" | "html" | "svg" | "xml"
