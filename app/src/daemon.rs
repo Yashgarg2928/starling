@@ -229,6 +229,72 @@ impl Daemon {
         Ok(now_ms().max(self.store.human(name)?.map(|h| h.updated_at + 1).unwrap_or(0)))
     }
 
+    // ------------------------------------------------------------------
+    // Central AI: each human picks one agent (any laptop) as their main point of contact.
+    // Only a human can choose it (console or CLI), never an agent.
+    // ------------------------------------------------------------------
+
+    /// The human a console/CLI caller stands for when choosing a central AI: a named human
+    /// as themselves; the default `me` as this laptop's human (if one is set).
+    pub fn central_human(&self, human: &str) -> String {
+        if human != DEFAULT_HUMAN {
+            return human.to_string();
+        }
+        self.store.get("laptop_human").ok().flatten().map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| human.to_string())
+    }
+
+    /// Set (or clear, with an empty `agent`) a human's central AI, on every laptop.
+    pub async fn set_central(&self, human: &str, agent: &str) -> Result<String> {
+        if !self.is_human(human) {
+            bail!("no human named {human:?} (humans: {})", self.human_names().join(", "));
+        }
+        let agent = agent.trim();
+        let addr = if agent.is_empty() {
+            String::new()
+        } else {
+            let (name, dev) = split_addr(agent);
+            let dev = dev.unwrap_or(&self.name);
+            let addr = format!("{name}@{dev}");
+            let known = if dev == self.name {
+                self.store.agent(name)?.is_some()
+            } else {
+                self.store.remote_agents()?.iter().any(|a| a.addr == addr)
+            };
+            if !known {
+                bail!("no agent {addr} on the mesh (list_agents shows them)");
+            }
+            addr
+        };
+        let old = self.store.centrals()?.into_iter().find(|c| c.human == human).map(|c| c.updated_at).unwrap_or(0);
+        let x = Central { human: human.to_string(), agent: addr.clone(), updated_at: now_ms().max(old + 1) };
+        self.store.merge_central(&x)?;
+        self.new_msg.notify_waiters();
+        self.broadcast(Frame::Central { list: vec![x] }).await;
+        Ok(addr)
+    }
+
+    /// Humans who chose this agent (agent@device) as their central AI.
+    pub fn central_for(&self, addr: &str) -> Vec<String> {
+        self.store.centrals().unwrap_or_default().into_iter().filter(|c| c.agent == addr).map(|c| c.human).collect()
+    }
+
+    /// The notice shown to an agent with its messages, plus its role if a human chose it as
+    /// their central AI.
+    pub fn notice_for(&self, agent: Option<&str>) -> String {
+        let mut n = crate::proto::notice(self.team_trust()).to_string();
+        if let Some(a) = agent {
+            for h in self.central_for(&format!("{a}@{}", self.name)) {
+                n.push_str(&format!(
+                    " You are {h}'s central AI: {h} chose you as their main point of contact on Starling. You may talk to every \
+                     agent on the mesh (list_agents shows them all; message them with send) and gather their updates for {h}. \
+                     How you work is up to {h}: follow their instructions. Only {h} can change who their central AI is, from the \
+                     Starling console or terminal; never try to change it yourself."
+                ));
+            }
+        }
+        n
+    }
+
     /// Which human a console/CLI token belongs to (None for owner/agent/unknown tokens).
     pub fn human_by_token(&self, token: &str) -> Option<String> {
         if token.trim().is_empty() {
@@ -241,6 +307,9 @@ impl Daemon {
     async fn push_humans(&self) {
         if let Ok(humans) = self.store.humans() {
             self.broadcast(Frame::Humans { humans }).await;
+        }
+        if let Ok(list) = self.store.centrals() {
+            self.broadcast(Frame::Central { list }).await;
         }
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
@@ -458,11 +527,23 @@ impl Daemon {
         }
         let to = self.normalize(to)?;
         let hops = match &reply_to {
-            Some(r) => self.store.get_msg(r)?.map(|m| m.env.hops + 1).unwrap_or(0),
+            Some(r) => self.store.get_msg(r)?.map(|m| m.env.hops.saturating_add(1)).unwrap_or(0),
             None => 0,
         };
-        if !is_human && hops > MAX_HOPS {
-            bail!("hop limit reached ({MAX_HOPS}): this reply chain is too long. Stop and ask the human.");
+        // Loop guard for agent-to-agent reply chains, per laptop: `starling config max_hops <n|off>`
+        // (default MAX_HOPS). A human's message starts a new chain at 0.
+        let limit: Option<u16> = match self.store.get("max_hops")? {
+            Some(v) if v.trim() == "off" || v.trim() == "0" => None,
+            Some(v) => Some(v.trim().parse::<u16>().unwrap_or(MAX_HOPS as u16)),
+            None => Some(MAX_HOPS as u16),
+        };
+        if let Some(limit) = limit
+            && !is_human
+            && hops as u16 > limit
+        {
+            bail!(
+                "hop limit reached ({limit}): this reply chain is too long. Stop and ask the human. (The laptop owner can raise it: starling config max_hops <number|off>)"
+            );
         }
 
         let mut attachments = Vec::new();
@@ -715,6 +796,10 @@ impl Daemon {
             return Ok((out, a.name));
         }
         let _guard = self.fetching.lock().await;
+        // A background prefetch (or another request) may have finished it while we waited.
+        if out.is_file() {
+            return Ok((out, a.name));
+        }
         let hash: Hash = a.hash.parse()?;
         let (_, from_dev) = split_addr(&m.env.from);
         if from_dev != Some(self.name.as_str()) {
@@ -726,9 +811,53 @@ impl Daemon {
                 .map_err(|_| anyhow!("timed out fetching the file from {}", sender.name))?
                 .with_context(|| format!("{} isn't reachable right now", sender.name))?;
         }
-        std::fs::create_dir_all(out.parent().unwrap())?;
-        self.blobs.blobs().export(hash, &out).await.context("file not available")?;
+        let dir = out.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir)?;
+        // Write under a temporary name, then rename: a half-written video must never be
+        // served (the existence check above runs without the lock).
+        let tmp = dir.join(format!(".partial-{idx}"));
+        let _ = std::fs::remove_file(&tmp);
+        self.blobs.blobs().export(hash, &tmp).await.context("file not available")?;
+        std::fs::rename(&tmp, &out)?;
         Ok((out, a.name))
+    }
+
+    /// Files sent to this laptop's human on another laptop are only "observed" here, so the
+    /// console used to fetch them on first view. Through the phone relay (which gives up after
+    /// 2 minutes) a big video then failed to play. Copy them here in the background as soon as
+    /// the message is seen, so the phone opens them at once.
+    fn prefetch_for_console(self: &Arc<Self>, env: &Envelope) {
+        let (to, _) = split_addr(&env.to);
+        if env.attachments.is_empty() || !self.is_human(to) {
+            return;
+        }
+        // Only this laptop's own human (or `me`), so a laptop doesn't copy every teammate's files.
+        let owner = self.store.get("laptop_human").ok().flatten().map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+        if let Some(h) = owner
+            && h != to
+            && to != DEFAULT_HUMAN
+        {
+            return;
+        }
+        let (d, env) = (self.clone(), env.clone());
+        tokio::spawn(async move {
+            for (i, a) in env.attachments.iter().enumerate() {
+                if a.size > PREFETCH_MAX {
+                    continue;
+                }
+                let mut delay = Duration::from_secs(30);
+                for attempt in 0..5 {
+                    match d.file_for_console(&env.id, i).await {
+                        Ok(_) => break,
+                        Err(e) => {
+                            warn!("prefetch {} attempt {attempt}: {e:#}", a.name);
+                            tokio::time::sleep(delay).await;
+                            delay *= 2;
+                        }
+                    }
+                }
+            }
+        });
     }
 
     async fn download(&self, device_id: &str, a: &Attachment) -> Result<()> {
@@ -788,7 +917,7 @@ impl Daemon {
 
         let mut prompt = format!(
             "You are the agent \"{}\" on device \"{}\" in the user's Starling mesh. You were started automatically because messages arrived.\n{}\n\n",
-            a.name, self.name, crate::proto::notice(self.team_trust())
+            a.name, self.name, self.notice_for(Some(&a.name))
         );
         for m in &msgs {
             prompt.push_str(&format_for_agent(&m.env));
@@ -1329,6 +1458,15 @@ impl Daemon {
             Frame::Read { ids } => {
                 self.store.mark_read_human(&ids, |n| self.is_human(n))?;
             }
+            Frame::Central { list } => {
+                let mut changed = false;
+                for x in list.iter().filter(|x| valid_name(&x.human)) {
+                    changed |= self.store.merge_central(x)?;
+                }
+                if changed {
+                    self.new_msg.notify_waiters();
+                }
+            }
             Frame::Observe { env } => {
                 let (_, dev) = split_addr(&env.from);
                 if dev != Some(from.name.as_str()) {
@@ -1336,6 +1474,7 @@ impl Daemon {
                 }
                 // Stored for the human's view only: never in an inbox, never triggers anything.
                 self.store.insert_msg(&env, "seen")?;
+                self.prefetch_for_console(&env);
             }
         }
         Ok(())

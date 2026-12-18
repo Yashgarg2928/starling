@@ -91,6 +91,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS invites (secret TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions (
                 hash TEXT PRIMARY KEY, human TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS central (
+                human TEXT PRIMARY KEY, agent TEXT NOT NULL, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS humans (
                 name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, updated_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0);
@@ -213,6 +215,29 @@ impl Store {
              WHERE excluded.updated_at > humans.updated_at
                 OR (excluded.updated_at = humans.updated_at AND excluded.token_hash > humans.token_hash)",
             params![h.name, h.token_hash, h.updated_at, h.revoked as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    // ---------- central AI ----------
+    pub fn centrals(&self) -> Result<Vec<crate::proto::Central>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT human,agent,updated_at FROM central ORDER BY human")?;
+        let rows = st.query_map([], |r| Ok(crate::proto::Central { human: r.get(0)?, agent: r.get(1)?, updated_at: r.get(2)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    /// The agent this human chose as their central AI (None if none).
+    pub fn central(&self, human: &str) -> Result<Option<String>> {
+        Ok(self.centrals()?.into_iter().find(|c| c.human == human && !c.agent.is_empty()).map(|c| c.agent))
+    }
+    /// Merge a central-AI choice: the newest wins (ties: higher agent). Returns true if it changed.
+    pub fn merge_central(&self, x: &crate::proto::Central) -> Result<bool> {
+        let n = self.c().execute(
+            "INSERT INTO central(human,agent,updated_at) VALUES(?1,?2,?3)
+             ON CONFLICT(human) DO UPDATE SET agent=excluded.agent, updated_at=excluded.updated_at
+             WHERE excluded.updated_at > central.updated_at
+                OR (excluded.updated_at = central.updated_at AND excluded.agent > central.agent)",
+            params![x.human, x.agent, x.updated_at],
         )?;
         Ok(n > 0)
     }

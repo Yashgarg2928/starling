@@ -71,6 +71,15 @@ enum Cmd {
     /// Trust teammates' agents: this laptop's chats work with other agents and people on the
     /// mesh without asking you first. No argument: show the setting.
     Trust { state: Option<String> },
+    /// Your central AI: the one agent (on any laptop) you choose as your main point of contact.
+    /// `starling central <agent@device>` sets it, `starling central off` clears it, no argument shows it.
+    /// Only a person at a terminal can change it (never an agent).
+    Central {
+        agent: Option<String>,
+        /// Whose central AI (default: this laptop's person)
+        #[arg(long = "for")]
+        human: Option<String>,
+    },
     /// Open the console in your browser, signed in (with this laptop's setup screen).
     Open {
         /// Sign in as this person (default: the one given to `starling setup --as`)
@@ -649,6 +658,25 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                 println!("They still check with you before anything destructive, spending money, or sending outside the team. Open chats pick this up on their next message.");
             } else {
                 println!("Trust teammates' agents: OFF. Chats on this laptop treat other agents' messages as requests to check with you. Turn on: `starling trust on`");
+            }
+        }
+        Cmd::Central { agent, human } => {
+            let r = match agent {
+                None => c.call("central_get", json!({"as": human})).await?,
+                Some(a) => {
+                    use std::io::IsTerminal;
+                    // Agents run commands without a terminal: only a person typing can choose.
+                    if !std::io::stdin().is_terminal() {
+                        anyhow::bail!("only a person at a terminal can change the central AI (or use the Central tab in the console)");
+                    }
+                    let a = if a == "off" || a == "none" { String::new() } else { a };
+                    c.call("central_set", json!({"agent": a, "human": human})).await?
+                }
+            };
+            let who = r["human"].as_str().unwrap_or("me");
+            match r["agent"].as_str() {
+                Some(a) => println!("{who}'s central AI: {a}"),
+                None => println!("{who} has no central AI. Choose one: starling central <agent@device> (or the Central tab in the console)"),
             }
         }
         Cmd::Relay { url, off } => {

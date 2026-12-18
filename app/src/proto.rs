@@ -7,16 +7,20 @@ pub const MSG_ALPN: &[u8] = b"starling/msg/1";
 /// ALPN for pairing a new device with a one-time invite secret.
 pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
-/// Max size of a frame on the wire (message bodies are capped separately).
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 3;
+pub const CONSOLE_REV: u32 = 4;
 
+/// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
+/// Files bigger than this sent to the laptop's human elsewhere are not copied here ahead of
+/// time (they're still fetched when opened).
+pub const PREFETCH_MAX: u64 = 4 * 1024 * 1024 * 1024;
 /// Max message body. Bigger content must be sent as a file.
 pub const MAX_BODY: usize = 64 * 1024;
-/// Max number of agent→agent hops in one reply chain before it is refused.
-pub const MAX_HOPS: u8 = 8;
+/// Default max number of agent→agent hops in one reply chain before it is refused
+/// (a loop guard; per laptop: `starling config max_hops <number|off>`).
+pub const MAX_HOPS: u8 = 40;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Attachment {
@@ -161,6 +165,17 @@ pub enum Frame {
     Read { ids: Vec<String> },
     /// A copy of a message for the human's mesh-wide view. Never delivered to agents.
     Observe { env: Envelope },
+    /// Each human's central AI (chosen only from the console or the CLI).
+    Central { list: Vec<Central> },
+}
+
+/// A human's central AI: the one agent (on any laptop) they chose as their main point of contact.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Central {
+    pub human: String,
+    /// agent@device, or empty for none.
+    pub agent: String,
+    pub updated_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

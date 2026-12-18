@@ -62,6 +62,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/send", post(send))
         .route("/api/pause", post(pause))
         .route("/api/read", post(read))
+        .route("/api/central", post(central))
         .route("/api/signin-qr", post(signin_qr))
         .route("/api/upload", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/api/file", get(file))
@@ -233,6 +234,7 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         "me": {"name": human_of(&caller), "owner": matches!(caller, Caller::Owner), "admin": admin},
         "device": d.name,
         "humans": d.human_names(),
+        "central": dispatch(&d, &caller, "central_get", &json!({})).await.map_err(err)?,
         "paused": paused,
         "paused_by": if paused { d.store.get("paused_by").map_err(err)? } else { None },
         "agents": agents["agents"],
@@ -241,6 +243,19 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         "cursor": cursor,
         "full": q.since == 0,
     })))
+}
+
+#[derive(Deserialize)]
+struct CentralBody {
+    #[serde(default)]
+    agent: String,
+}
+
+/// Choose (or clear) the signed-in human's central AI. Only a human session can: agents
+/// have no console sign-in.
+async fn central(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<CentralBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "central_set", &json!({"agent": b.agent})).await.map_err(err)?))
 }
 
 #[derive(Deserialize)]

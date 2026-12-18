@@ -118,6 +118,9 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 
 /* ---------- thread ---------- */
 .thread{display:flex;flex-direction:column;height:100%}
+.central{display:flex;flex-direction:column;height:100%}
+.central #ceBody{flex:1;min-height:0}
+.central .note{color:var(--dim);font-size:14px;padding:4px 16px 12px;max-width:720px}
 .th{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:6px 12px 8px 4px;border-bottom:1px solid var(--line)}
 .th .back{width:44px;height:44px;display:grid;place-items:center;color:var(--dim)}
 .th .back svg{width:22px;height:22px}
@@ -254,6 +257,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
   <div id="banner" class="hidden"><span id="bannerTxt"></span><button data-act="resume">Resume</button></div>
   <main>
     <aside id="rail">
+      <button class="nav" data-go="central">Central</button>
       <button class="nav" data-go="inbox">Inbox<span class="count hidden" data-n></span></button>
       <button class="nav" data-go="agents">Agents</button>
       <button class="nav" data-go="activity">Activity</button>
@@ -263,6 +267,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
     <div id="pane"></div>
   </main>
   <nav id="tabs">
+    <button data-go="central"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.5"/></svg>Central</button>
     <button data-go="inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/></svg>Inbox<span class="count hidden" data-n></span></button>
     <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents</button>
     <button data-go="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Activity</button>
@@ -469,7 +474,7 @@ function onRoute(){
   const h = location.hash;
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
-  else { const v=(h.match(/^#\/(\w+)/)||[])[1]; route={v:['inbox','agents','activity','setup'].includes(v)?v:'inbox'}; if(wide()) route.addr = paneAddr; }
+  else { const v=(h.match(/^#\/(\w+)/)||[])[1]; route={v:['central','inbox','agents','activity','setup'].includes(v)?v:'inbox'}; if(wide()) route.addr = paneAddr; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
@@ -490,7 +495,7 @@ function render(){
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
   const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
   document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
-  document.querySelector('main').classList.toggle('full', route.v==='setup');
+  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central');
   document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
 
   // On wide screens the thread lives in the right pane; on phones it replaces the view.
@@ -563,12 +568,33 @@ function openViewer(u, k, n){
 }
 function closeViewer(){ $('viewer').classList.add('hidden'); $('viewerStage').innerHTML=''; }
 document.addEventListener('keydown', e=>{ if (e.key==='Escape' && !$('viewer').classList.contains('hidden')) closeViewer(); });
-// A video the browser can't play (e.g. some .mkv/.mov codecs): fall back to a download row.
+// A video or audio that fails to load. If the file isn't on this laptop yet (it's still being
+// copied from the laptop that sent it, and the phone relay gives up after 2 minutes), try
+// again every 15 s. If the file is there, the browser can't play the format (e.g. some
+// .mkv/.mov codecs): fall back to a download row.
 document.addEventListener('error', e=>{
   const v = e.target; if (!(v instanceof HTMLMediaElement) || !v.closest('.media')) return;
-  const box = v.closest('.media'), a = box.querySelector('.cap a');
-  if (a) box.outerHTML = `<a class="file" href="${a.getAttribute('href')}" download="${esc(a.getAttribute('download')||'')}">${IC.file}<span class="n">${esc(a.getAttribute('download')||'file')}</span><span class="z">can't play here, download</span>${IC.down}</a>`;
+  mediaFailed(v);
 }, true);
+async function mediaFailed(v){
+  const box = v.closest('.media'), a = box.querySelector('.cap a'), n = box.querySelector('.cap .n');
+  const u = (v.getAttribute('src')||'').split('#')[0], tries = +(v.dataset.tries||0);
+  let here = false;
+  try { const h = {'Range':'bytes=0-0'}; const dv = BASE && localStorage.getItem(DEV_KEY); if (dv) h['X-Starling-Device'] = dv;
+    here = (await fetch(u, {headers:h, credentials:'same-origin'})).ok; } catch {}
+  if (!v.isConnected) return;
+  if (here && tries > 0 && !v.dataset.reloaded) {
+    // It just arrived: play it.
+    v.dataset.reloaded = '1'; if (n && n.dataset.name) n.textContent = n.dataset.name; v.load(); return;
+  }
+  if (!here && tries < 12) {
+    v.dataset.tries = tries + 1;
+    if (n) { n.dataset.name ??= n.textContent; n.textContent = 'Copying from the laptop that sent it...'; }
+    setTimeout(()=>{ if (v.isConnected) v.load(); }, 15000);
+    return;
+  }
+  if (a) box.outerHTML = `<a class="file" href="${a.getAttribute('href')}" download="${esc(a.getAttribute('download')||'')}">${IC.file}<span class="n">${esc(a.getAttribute('download')||'file')}</span><span class="z">can't play here, download</span>${IC.down}</a>`;
+}
 function autosize(t){ t.style.height='auto'; t.style.height=Math.min(t.scrollHeight, 160)+'px'; }
 
 const MOUNT = {}, UPDATE = {};
@@ -672,7 +698,7 @@ function updateThread(v, addr){
   sync(box, items, i=>i.k, i=>i.h);
   if (atBottom){ box.scrollTop = box.scrollHeight; box._first = false; }
 }
-function threadAddr(){ return wide() ? paneAddr : route.addr; }
+function threadAddr(){ if (route.v==='central') return S?.central?.agent || null; return wide() ? paneAddr : route.addr; }
 function renderPend(){ const el=$('thPend'); if(!el) return; const f=ui.files[threadAddr()]||[]; el.classList.toggle('hidden', !f.length);
   el.innerHTML = f.map(x=>`<span>${esc(x.name)} &middot; ${size(x.size)}</span>`).join('') + (f.length?'<button class="link" data-act="clearfiles">Remove</button>':''); }
 async function sendThread(){
@@ -702,6 +728,30 @@ function upload(to, file, text){
     x.onerror = ()=> bad(new Error('upload failed'));
     x.send(file);
   });
+}
+
+// ---------- Central ----------
+// The signed-in person's central AI: one agent (any laptop) they chose as their main point of
+// contact. Only a person can choose it, here or with `starling central` in a terminal.
+MOUNT.central = v => { v.innerHTML = `<div class="central"><div class="vh"><h1>Central</h1><button class="act hidden" id="ceChange" data-act="ce-change">Change</button></div><div id="ceBody"></div></div>`; };
+UPDATE.central = v => {
+  const addr = S.central?.agent || null, body = $('ceBody');
+  $('ceChange').classList.toggle('hidden', !addr || ui.cePick);
+  if (!addr || ui.cePick){
+    const items = [{k:'note', _cls:'note', h: addr
+      ? `Now: <b>${esc(addr)}</b>. Choose another agent, or <button class="link" data-act="ce-pick" data-a="">turn Central off</button>. <button class="link" data-act="ce-cancel">Cancel</button>`
+      : 'Choose the agent that will be your central AI. It can talk to every agent on the mesh and gather their updates for you. How it works is up to you: tell it in its chat. Only you can change this choice.'}];
+    for (const a of agents()) items.push({k:a.address, _cls:'agent', h:`<span class="dot ${stateOf(a)[0]}"></span><div class="mid" data-act="ce-pick" data-a="${esc(a.address)}"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(a.device)}${a.description?' &middot; '+esc(a.description):''}</div></div>`});
+    if (body.dataset.addr){ body.dataset.addr=''; body.innerHTML=''; }
+    sync(body, items, i=>i.k, i=>i.h);
+    return;
+  }
+  if (body.dataset.addr !== addr){ body.dataset.addr = addr; body.innerHTML=''; mountThread(body, addr); body.querySelector('.back')?.classList.add('hidden'); }
+  updateThread(body, addr);
+};
+async function setCentral(addr){
+  try{ const r = await api(BASE+'/api/central', {agent: addr}); S.central = {human: r.human, agent: r.agent}; ui.cePick = false; mounted = null; render(); toast(r.agent ? 'Central AI: '+local(r.agent) : 'Central AI turned off'); }
+  catch(e){ toast(e.message); }
 }
 
 // ---------- Activity ----------
@@ -957,6 +1007,9 @@ document.addEventListener('click', async e=>{
     case 'nudgeoff': localStorage.setItem('starling_nudge', '1'); render(); break;
     case 'logout': await fetch(BASE+'/api/logout', {method:'POST', headers:{'X-Starling':'1'}}); closeSheet(); showLogin(); break;
     case 'newtask': newTaskSheet(); break;
+    case 'ce-change': ui.cePick = true; render(); break;
+    case 'ce-cancel': ui.cePick = false; render(); break;
+    case 'ce-pick': setCentral(el.dataset.a); break;
     case 'ntsend': sendNewTask(); break;
     case 'close': closeSheet(); break;
     case 'view': openViewer(el.dataset.u, el.dataset.k, el.dataset.n); break;
