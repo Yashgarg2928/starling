@@ -893,6 +893,17 @@ impl Daemon {
         tokio::spawn(async move {
             // Give attachments a moment to land.
             tokio::time::sleep(Duration::from_secs(1)).await;
+            // Claude updates can move its program (e.g. the Desktop app's versioned folder):
+            // point the wake command at the current one first.
+            let cmd = match fix_claude_path(&cmd) {
+                Some((fixed, path)) => {
+                    info!("auto-wake for {}: Claude moved, now using {path}", a.name);
+                    let _ = d.store.set_agent_spawn(&a.name, Some(&fixed));
+                    let _ = d.store.set("claude_path", &path);
+                    fixed
+                }
+                None => cmd,
+            };
             let res = d.run_spawn(&a, &cmd, &env).await;
             d.spawning.lock().unwrap().remove(&a.name);
             if let Err(e) = res {
@@ -1655,6 +1666,47 @@ async fn select_all<F: std::future::Future + Unpin>(mut futs: Vec<F>) -> (F::Out
 /// macOS/Linux: `sh -c '<cmd> "$STARLING_PROMPT"'` (prompt as the last argument).
 /// Windows: `cmd /C <cmd>` with the prompt on stdin (`claude -p` reads it from there),
 /// started without a console window.
+/// If a wake command starts with a Claude program path that no longer exists, the same
+/// command with the current one (and that path). None if nothing needs fixing.
+fn fix_claude_path(cmd: &str) -> Option<(String, String)> {
+    let (old, rest) = if let Some(r) = cmd.strip_prefix('"') {
+        let end = r.find('"')?;
+        (&r[..end], &r[end + 1..])
+    } else {
+        let end = cmd.find(' ').unwrap_or(cmd.len());
+        (&cmd[..end], &cmd[end..])
+    };
+    let old_path = Path::new(old);
+    if !old_path.is_absolute() || old_path.exists() {
+        return None;
+    }
+    let new = newest_sibling(old_path).or_else(crate::claude::find_claude)?;
+    let new = new.display().to_string();
+    let q = if new.contains(' ') { format!("\"{new}\"") } else { new.clone() };
+    Some((format!("{q}{rest}"), new))
+}
+
+/// The Desktop app keeps Claude Code under `.../claude-code/<version>/<build>/...`: find the
+/// same program in the newest version folder.
+fn newest_sibling(old: &Path) -> Option<PathBuf> {
+    let parts: Vec<_> = old.components().collect();
+    let i = parts.iter().position(|c| c.as_os_str() == "claude-code")?;
+    let root: PathBuf = parts[..=i].iter().collect();
+    // After <version>/<build>, the path inside the build is the same in every version.
+    let inner: PathBuf = parts.get(i + 3..)?.iter().collect();
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for v in std::fs::read_dir(&root).ok()?.flatten() {
+        for b in std::fs::read_dir(v.path()).into_iter().flatten().flatten() {
+            let p = b.path().join(&inner);
+            if p.is_file() {
+                let t = std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                found.push((t, p));
+            }
+        }
+    }
+    found.into_iter().max_by_key(|(t, _)| *t).map(|(_, p)| p)
+}
+
 fn spawn_command(cmd: &str) -> tokio::process::Command {
     #[cfg(windows)]
     {
@@ -1700,4 +1752,25 @@ fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
+}
+
+#[cfg(all(test, unix))]
+mod claude_path_tests {
+    use super::*;
+
+    #[test]
+    fn moved_desktop_claude_is_found() {
+        let root = std::env::temp_dir().join(format!("starling-cc-{}", std::process::id()));
+        let new = root.join("Claude Data/claude-code/2.2.0/bbb/claude.app/Contents/MacOS/claude");
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "").unwrap();
+        let old = root.join("Claude Data/claude-code/2.1.0/aaa/claude.app/Contents/MacOS/claude");
+        let cmd = format!("\"{}\" -p \"$STARLING_PROMPT\" --allowedTools mcp__starling", old.display());
+        let (fixed, path) = fix_claude_path(&cmd).expect("should fix");
+        assert_eq!(path, new.display().to_string());
+        assert_eq!(fixed, format!("\"{}\" -p \"$STARLING_PROMPT\" --allowedTools mcp__starling", new.display()));
+        // An existing path is left alone.
+        assert!(fix_claude_path(&fixed).is_none());
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
