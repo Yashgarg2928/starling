@@ -122,7 +122,34 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .newdiv{align-self:stretch;display:flex;align-items:center;gap:10px;color:var(--blue,#7aa2ff);font-size:12px;font-weight:700;margin:8px 0}
 .newdiv::before,.newdiv::after{content:'';flex:1;height:1px;background:currentColor;opacity:.4}
 .needtag{display:inline-block;font-size:11.5px;font-weight:700;color:var(--amber);margin:0 0 4px}
-.th .tacts{display:none;margin-left:auto;gap:2px}
+.seg{display:flex;background:var(--s2);border-radius:9px;padding:2px;margin-left:auto;flex:0 0 auto}
+.seg button{padding:5px 11px;border-radius:7px;font-size:12.5px;font-weight:650;color:var(--dim)}
+.seg button.on{background:var(--s3);color:var(--text)}
+#pane .tile .seg{margin-left:auto}
+.work{flex:1;min-height:0;overflow-y:auto;padding:6px 14px 16px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;font-size:13.5px}
+.work h3{font-size:11.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:16px 0 6px}
+.work .wst{display:flex;align-items:center;gap:8px;color:var(--dim);padding:8px 0 2px}
+.work .row{display:flex;gap:9px;align-items:flex-start;padding:4px 0;min-width:0}
+.work .row .mk{flex:0 0 auto;width:14px;height:14px;margin-top:3px;border-radius:50%;border:1.5px solid var(--faint)}
+.work .row .mk.completed{background:var(--green);border-color:var(--green)}
+.work .row .mk.in_progress{border-color:var(--blue);background:radial-gradient(var(--blue) 40%,transparent 45%)}
+.work .row.completed .tx{color:var(--dim);text-decoration:line-through;text-decoration-color:var(--faint)}
+.work .row .tx{flex:1;min-width:0;overflow-wrap:anywhere}
+.work .row .tm{flex:0 0 auto;color:var(--faint);font-size:12px;font-variant-numeric:tabular-nums;margin-top:1px}
+.work .row .k{flex:0 0 auto;font-size:11px;font-weight:700;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;width:52px;margin-top:2px}
+.work .row .sub2{color:var(--dim);font-size:12.5px;margin-top:2px}
+.work code,.work .cmd{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.work .cmd{display:block;background:var(--s2);border-radius:7px;padding:6px 8px;margin-top:4px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim)}
+.work .ev.k-think .tx{color:var(--dim);font-style:italic}
+.work .ev.err .tx{color:var(--red)}
+.work .ev.k-say .tx{color:var(--text)}
+.work .ev[data-x]{cursor:pointer}
+.work .ev:not(.open) .cmd{display:none}
+.work .files .row{padding:2px 0}
+.work .files .sub2{display:inline;margin:0;overflow-wrap:anywhere}
+.work .files .how{flex:0 0 auto;width:44px;color:var(--faint);font-size:11.5px;margin-top:1px}
+.work .off{color:var(--dim);padding:24px 0;line-height:1.5}
+.th .tacts{display:none;margin-left:6px;gap:2px}
 .th .tacts button{width:34px;height:34px;display:grid;place-items:center;color:var(--dim);border-radius:8px}
 .th .tacts button:hover{background:var(--s2);color:var(--text)}
 .th .tacts svg{width:17px;height:17px}
@@ -355,6 +382,8 @@ const ui = {drafts:{}, files:{}, filter:'all', othersOpen:false, open:new Set(),
   noOlder:{},        // conversations ('' = all traffic) with nothing older on the laptop
   acShow:250,        // how many events Activity shows
   panes: JSON.parse(localStorage.getItem('starling_panes')||'[]'), // wide screens: the chats side by side
+  tab:{},            // per chat: 'chat' or 'work'
+  work:{},           // per chat: the latest work snapshot
   focus: 0,          // the pane a click in the agent list opens into
   seenFrom:{}};      // per chat: the first message that was new when it was opened
 
@@ -791,8 +820,10 @@ const IC2 = {
 function mountThread(v, addr){
   v.innerHTML = `<div class="thread" data-addr="${esc(addr)}"><div class="th" draggable="true"><button class="back" data-act="back" aria-label="Back">${IC.back}</button>
       <div style="min-width:0"><div class="nm">${esc(local(addr))}</div><div class="st thSt"></div></div>
+      <div class="seg"><button data-act="tab" data-t="chat" class="on">Chat</button><button data-act="tab" data-t="work">Work</button></div>
       <div class="tacts"><button data-act="pane-add" aria-label="Add a pane" title="Add a pane next to this one">${IC2.plus}</button><button data-act="pane-close" aria-label="Close" title="Close this pane">${IC2.x}</button></div></div>
     <div class="msgs thMsgs"></div>
+    <div class="work thWork hidden"></div>
     <div class="pend thPend hidden"></div>
     <div class="composer"><button class="clip" data-act="attach" aria-label="Attach a file">${IC.clip}</button>
       <textarea class="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
@@ -808,6 +839,7 @@ function mountThread(v, addr){
   th.addEventListener('dragover', e=>{ if ([...(e.dataTransfer?.types||[])].includes('Files')) e.preventDefault(); });
   th.addEventListener('drop', e=>{ const f = clipFiles(e.dataTransfer); if (!f.length) return; e.preventDefault(); e.stopPropagation(); stageFiles(addr, f); });
   const mb = th.querySelector('.thMsgs'); mb._first = true;
+  if (ui.tab[addr] === 'work') showTab(th, 'work');
   // Opening the chat is what makes its new messages "seen": remember where they started.
   ui.seenFrom[addr] = unreadFrom(addr)[0]?.id || null;
   // Scrolled to the top: fetch the earlier part of this conversation from the laptop.
@@ -825,6 +857,64 @@ async function markSeen(addr){
   try{ await api(BASE+'/api/read', {ids}); for (const id of ids){ const m=M.get(id); if (m) m.read = true; } dirty = true; render(); }
   catch(e){} finally{ seeing.delete(addr); }
 }
+// ---------- Work: what the agent is doing (from its Claude Code transcript) ----------
+function showTab(th, t){
+  const addr = th.dataset.addr; ui.tab[addr] = t;
+  th.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on', b.dataset.t===t));
+  th.querySelector('.thMsgs').classList.toggle('hidden', t==='work');
+  th.querySelector('.thWork').classList.toggle('hidden', t!=='work');
+  if (t==='work'){ renderWork(th); loadWork(addr); }
+}
+const workLoading = new Set();
+async function loadWork(addr){
+  if (workLoading.has(addr)) return; workLoading.add(addr);
+  try{ ui.work[addr] = await api(`${BASE}/api/work?agent=${encodeURIComponent(addr)}`); }
+  catch(e){ ui.work[addr] = {error: e.message}; }
+  finally{ workLoading.delete(addr); }
+  for (const th of threadsOf(addr)) if (ui.tab[addr]==='work') renderWork(th);
+}
+// Open Work tabs refresh every few seconds while the page is visible.
+setInterval(()=>{ if (document.hidden) return;
+  const seen = new Set(); document.querySelectorAll('.thread').forEach(th=>{ const a = th.dataset.addr; if (ui.tab[a]==='work' && !seen.has(a)){ seen.add(a); loadWork(a); } }); }, 4000);
+const WK = {prompt:'Asked', message:'Message', say:'Said', think:'Thought', run:'Ran', read:'Read', edit:'Edited', search:'Search', web:'Web', image:'Looked', agent:'Agent', tool:'Tool'};
+function renderWork(th){
+  const addr = th.dataset.addr, box = th.querySelector('.thWork'), r = ui.work[addr];
+  let h;
+  if (!r) h = '<div class="off">Loading...</div>';
+  else if (r.error) h = `<div class="off">${esc(r.error)}</div>`;
+  else if (!r.shared) h = `<div class="off">${esc(devOf(addr))} doesn't share what its agents are doing. To see it here, turn on "Show my agents' work on other laptops" in Setup on ${esc(devOf(addr))}.</div>`;
+  else {
+    const w = r.work;
+    if (!w.updated) h = '<div class="off">No Claude Code chat is linked to this agent yet. Once its chat runs again, its work shows here.</div>';
+    else {
+      const sec = (title, body)=> body ? `<h3>${title}</h3>${body}` : '';
+      const plan = (w.plan||[]).map(p=>`<div class="row ${esc(p.status)}"><span class="mk ${esc(p.status)}"></span><div class="tx">${esc(p.text)}</div></div>`).join('');
+      const done = (w.plan||[]).filter(p=>p.status==='completed').length;
+      const subs = (w.subagents||[]).map(x=>`<div class="row"><span class="dot ${x.running?'working':'idle'}" style="margin-top:5px"></span><div class="tx">${esc(x.description)}<div class="sub2">${x.running?'Running':'Finished'}${x.kind?' &middot; '+esc(x.kind):''} &middot; ${ago(x.t)}${x.last?' &middot; '+esc(x.last):''}</div></div></div>`).join('');
+      const bg = (w.background||[]).map(x=>`<div class="row ev" data-x><div class="tx">${esc(x.text)}<span class="cmd">${esc(x.detail)}</span></div><span class="tm">${clock(x.t)}</span></div>`).join('');
+      const HOW = {edit:'edited', write:'wrote', read:'read', image:'viewed'};
+      const fl = (w.files||[]).slice().sort((a,b)=>((a.how==='read'||a.how==='image')-(b.how==='read'||b.how==='image')) || b.t-a.t);
+      const nice = p=>{ const q = p.replace(/^(\/Users|\/home|[A-Z]:\\Users)[\\/][^\\/]+/, '~'), i = Math.max(q.lastIndexOf('/'), q.lastIndexOf('\\'));
+        return `<code>${esc(q.slice(i+1))}</code> <span class="sub2">${esc(q.slice(0, i))}</span>`; };
+      const allF = ui.allFiles?.[addr];
+      const files = fl.slice(0, allF ? 200 : 12).map(f=>`<div class="row" title="${esc(f.path)}"><span class="how">${HOW[f.how]||esc(f.how)}</span><div class="tx">${nice(f.path)}</div></div>`).join('')
+        + (fl.length > 12 && !allF ? `<button class="link" data-act="allfiles" data-a="${esc(addr)}">Show all ${fl.length} files</button>` : '');
+      const evs = (w.events||[]).slice().reverse().map(e=>`<div class="row ev k-${esc(e.kind)}${e.err?' err':''}"${e.detail?' data-x':''}><span class="k">${WK[e.kind]||esc(e.kind)}</span><div class="tx">${esc(e.text)}${e.err?' (failed)':''}${e.detail?`<span class="cmd">${esc(e.detail)}</span>`:''}</div><span class="tm">${clock(e.t)}</span></div>`).join('');
+      h = `<div class="wst"><span class="dot ${w.busy?'working':'idle'}"></span>${w.busy?'Working now':'Idle'} &middot; last activity ${ago(w.updated)==='now'?'just now':ago(w.updated)+' ago'}</div>`
+        + sec(`Plan${plan?` &middot; ${done} of ${w.plan.length} done`:''}`, plan)
+        + sec('Subagents', subs) + sec('Background commands', bg)
+        + sec('Files', files ? `<div class="files">${files}</div>` : '')
+        + sec('What it did, newest first', evs || '<div class="off">Nothing yet.</div>');
+    }
+  }
+  if (box._h === h) return;
+  // Keep expanded rows open and the scroll position across refreshes.
+  const open = new Set([...box.querySelectorAll('.ev.open')].map(e=>e.textContent)), top = box.scrollTop;
+  box._h = h; box.innerHTML = h; box.scrollTop = top;
+  box.querySelectorAll('.ev').forEach(e=>{ if (open.has(e.textContent)) e.classList.add('open'); });
+}
+document.addEventListener('click', e=>{ const ev = e.target.closest('.work .ev[data-x]'); if (ev && !window.getSelection().toString()) ev.classList.toggle('open'); });
+
 function updateThread(v, addr){
   const a = agentByAddr(addr), [k, word] = stateOf(a);
   const st = v.querySelector('.thSt');
@@ -986,7 +1076,11 @@ UPDATE.setup = v => {
     <button class="sw ${SU.full_access?'on':''}" data-act="su-full"><div class="mid"><div>Full access for woken agents</div>
       <div class="sub">${SU.full_access
         ? 'On: when a message wakes an agent here, it runs with no permission prompts, like a chat where you approved everything. Builds, git, installs and any command just run, so you don\'t have to come back to approve. The cost: a message from any agent or person on the mesh can make it run any command on this laptop, including deleting files, and nobody checks first.'
-        : 'Off: woken agents can edit files and use Starling, but builds, git and other commands wait until you approve them in their chat. Safer, but you have to come back to say go. Turn on to let them run everything a chat can.'}</div></div><i></i></button></div>`);
+        : 'Off: woken agents can edit files and use Starling, but builds, git and other commands wait until you approve them in their chat. Safer, but you have to come back to say go. Turn on to let them run everything a chat can.'}</div></div><i></i></button>
+    <button class="sw ${SU.work_share?'on':''}" data-act="su-work"><div class="mid"><div>Show my agents' work on other laptops</div>
+      <div class="sub">${SU.work_share
+        ? 'On: the other laptops (and the people signed in to them) see what agents here are doing in each chat\'s Work tab: their plan, subagents, the commands they run, files they touch and their thinking. Command output is never shared, and things that look like passwords or keys are hidden, but file names and commands can still say a lot.'
+        : 'Off: only this laptop\'s own console shows what agents here are doing (each chat\'s Work tab). Turn on to see it from your other laptops too.'}</div></div><i></i></button></div>`);
   const rl = SU.relay||{};
   setHtml($('suPhone'), rl.url
     ? `<div class="okline"><span class="dot ${rl.connected?'working':'idle'}"></span>${rl.connected?'Phones can reach this mesh from anywhere':'Connecting to the relay...'}<button class="link" data-act="su-relay-off">Turn off</button></div>
@@ -1065,6 +1159,8 @@ async function setupAction(act, el){
           setTimeout(()=>{ if(el.isConnected){ delete el.dataset.armed; $('suTrust')._h=''; UPDATE.setup($('view')); } }, 5000); return; }
         el.disabled=true; const r = await admin('full_access_set', {on}); SU.full_access = r.on; suAt = 0; UPDATE.setup($('view'));
         toast(r.on ? 'Full access on for woken agents' : 'Full access off'); break; }
+      case 'su-work': { const on = !SU.work_share; el.disabled=true; const r = await admin('work_share_set', {on}); SU.work_share = r.on; suAt = 0; UPDATE.setup($('view'));
+        toast(r.on ? 'Other laptops can see agents\' work here' : 'Agents\' work stays on this laptop'); break; }
       case 'su-relay-on': { const u = SU.default_relay || prompt('Your phone relay address (https://…pages.dev)'); if (!u) break; el.disabled=true; await admin('relay_set', {url: u.trim()}); toast('Phone relay on'); break; }
       case 'su-relay-off': if(!confirmTap(el)) return; await admin('relay_set', {url: null}); toast('Phone relay off on this laptop'); break;
       case 'su-agent': agentSheet(n); return;
@@ -1178,6 +1274,8 @@ document.addEventListener('click', async e=>{
     case 'others': ui.othersOpen = !ui.othersOpen; render(); break;
     case 'filter': ui.filter = el.dataset.f; render(); break;
     case 'tsend': sendThread(el.closest('.thread').dataset.addr); break;
+    case 'tab': showTab(el.closest('.thread'), el.dataset.t); break;
+    case 'allfiles': (ui.allFiles ||= {})[el.dataset.a] = true; for (const th of threadsOf(el.dataset.a)) renderWork(th); break;
     case 'attach': { const k = el.closest('.thread').dataset.addr, p=$('filePick'); p.value=''; p.onchange=()=>{ ui.files[k]=(ui.files[k]||[]).concat([...p.files]); renderPend(k); }; p.click(); break; }
     case 'clearfiles': { const k = el.closest('.thread').dataset.addr; delete ui.files[k]; renderPend(k); break; }
     case 'pane-add': { const i = tileIndex(el); ui.panes.splice(i+1, 0, ''); ui.focus = i+1; savePanes(); render(); break; }

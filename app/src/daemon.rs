@@ -74,6 +74,10 @@ pub struct Daemon {
     pid_links: Mutex<HashMap<u32, (Option<String>, Option<String>, Instant)>>,
     /// Files fetched on demand for the console (message id + index), to avoid parallel fetches.
     fetching: tokio::sync::Mutex<()>,
+    /// Agents' work on other laptops (address -> snapshot), as they shared it.
+    work_seen: Mutex<HashMap<String, crate::work::Snapshot>>,
+    /// Local agents: (transcript change time, when sent) last shared with the mesh.
+    work_sent: Mutex<HashMap<String, (i64, i64)>>,
 }
 
 impl Daemon {
@@ -141,6 +145,8 @@ impl Daemon {
             login_codes: Default::default(),
             pid_links: Default::default(),
             fetching: Default::default(),
+            work_seen: Default::default(),
+            work_sent: Default::default(),
         });
 
         let router = Router::builder(endpoint.clone())
@@ -160,6 +166,7 @@ impl Daemon {
         tokio::spawn(d.clone().directory_loop());
         tokio::spawn(d.clone().sync_loop());
         tokio::spawn(d.clone().wake_loop(wake_rx));
+        tokio::spawn(d.clone().work_loop());
         for m in d.store.pending_downloads()? {
             d.clone().start_downloads(m.env);
         }
@@ -417,6 +424,58 @@ impl Daemon {
     }
 
     /// Mark human-addressed messages read here and on every other device.
+    /// Sharing this laptop's agents' work (what they run, files, plan) with the other laptops.
+    pub fn work_share(&self) -> bool {
+        self.store.get("work_share").ok().flatten().as_deref() == Some("on")
+    }
+
+    /// What an agent is doing: read from its transcript on this laptop, or as another laptop
+    /// shared it. None: that laptop doesn't share it (or the agent is unknown).
+    pub async fn work(&self, addr: &str) -> Result<Option<crate::work::Snapshot>> {
+        let (agent, dev) = split_addr(addr);
+        if dev.is_none_or(|d| d == self.name) {
+            let Some(a) = self.store.agent(agent)? else { return Ok(None) };
+            let full = format!("{agent}@{}", self.name);
+            let session = a.claude_session.unwrap_or_default();
+            return Ok(Some(tokio::task::spawn_blocking(move || crate::work::snapshot(&full, &session)).await?));
+        }
+        Ok(self.work_seen.lock().unwrap().get(addr).cloned())
+    }
+
+    /// While sharing is on, send each local agent's work to the other laptops when it changes.
+    async fn work_loop(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            if !self.work_share() {
+                continue;
+            }
+            let Ok(agents) = self.store.agents() else { continue };
+            for a in agents {
+                let Some(session) = a.claude_session.clone() else { continue };
+                let full = format!("{}@{}", a.name, self.name);
+                let s2 = session.clone();
+                let Ok(Some(path)) = tokio::task::spawn_blocking(move || crate::work::find_transcript(&s2)).await else { continue };
+                let m = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                // Changed since last time, or once a minute (so "working" turns to idle, and a
+                // laptop that just came online gets it).
+                let now = crate::proto::now_ms();
+                let (last, sent) = self.work_sent.lock().unwrap().get(&full).copied().unwrap_or((-1, 0));
+                if m == last && now - sent < 60_000 {
+                    continue;
+                }
+                let f2 = full.clone();
+                let Ok(snap) = tokio::task::spawn_blocking(move || crate::work::snapshot(&f2, &session)).await else { continue };
+                self.work_sent.lock().unwrap().insert(full, (m, now));
+                self.broadcast(Frame::Work { snap: Box::new(snap) }).await;
+            }
+        }
+    }
+
     /// A human dealt with these "Needs you" messages: everywhere on the mesh.
     pub async fn resolve(&self, ids: &[String]) -> Result<()> {
         let done = self.store.mark_resolved(ids)?;
@@ -1572,6 +1631,12 @@ impl Daemon {
             }
             Frame::Resolved { ids } => {
                 self.store.mark_resolved(&ids)?;
+            }
+            Frame::Work { snap } => {
+                // Only a laptop's own agents.
+                if split_addr(&snap.agent).1 == Some(from.name.as_str()) {
+                    self.work_seen.lock().unwrap().insert(snap.agent.clone(), *snap);
+                }
             }
             Frame::Central { list } => {
                 let mut changed = false;

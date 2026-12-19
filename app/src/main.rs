@@ -10,6 +10,7 @@ mod proto;
 mod relay;
 mod webpush;
 mod service;
+mod work;
 mod store;
 
 use std::path::{Path, PathBuf};

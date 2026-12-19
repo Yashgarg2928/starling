@@ -180,6 +180,8 @@ pub enum Frame {
     Read { ids: Vec<String> },
     /// A human dealt with these "Needs you" messages (answered them or marked them done).
     Resolved { ids: Vec<String> },
+    /// What an agent on the sending laptop is doing (only when that laptop shares it).
+    Work { snap: Box<crate::work::Snapshot> },
     /// A copy of a message for the human's mesh-wide view. Never delivered to agents.
     Observe { env: Envelope },
     /// Each human's central AI (chosen only from the console or the CLI).

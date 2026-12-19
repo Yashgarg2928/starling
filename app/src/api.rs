@@ -357,6 +357,22 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             d.human_read(&ids).await?;
             json!("ok")
         }
+        // What an agent is doing (its transcript, read on its own laptop).
+        "work" => {
+            human_only(caller)?;
+            let addr = s(p, "agent").ok_or_else(|| anyhow!("missing agent"))?;
+            match d.work(&addr).await? {
+                Some(snap) => json!({"shared": true, "work": snap}),
+                None => json!({"shared": false}),
+            }
+        }
+        "work_share_set" => {
+            owner_only(caller)?;
+            let on = p.get("on").and_then(|v| v.as_bool()).ok_or_else(|| anyhow!("missing on"))?;
+            if on { d.store.set("work_share", "on")? } else { d.store.del("work_share")? }
+            tracing::info!("sharing agents' work with other laptops turned {}", if on { "on" } else { "off" });
+            json!({"on": on})
+        }
         // A human dealt with "Needs you" messages (the Done button).
         "resolve" => {
             human_only(caller)?;

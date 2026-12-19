@@ -99,6 +99,7 @@ Open the console (`starling open`, or http://127.0.0.1:7777).
 | **Needs you** | Only what an agent asked of *you*: a question, a decision, something to do (agents send these with `needs_you`). Reply, mark Done, or hand one to the other founder. Each stays until it's answered. |
 | **Agents** | Every agent on every laptop, with a dot: green working, blue listening (its chat is open and waiting), grey idle. A blue number is how many of its messages you haven't seen; it clears when you open that chat, no reply needed. Tap one to open its conversation. On a wide screen, drag agents onto the right side to see several chats side by side (drop on a chat's left or right edge to open beside it, in the middle to swap it; drag a chat's title bar to move it; + adds a pane, x closes one). |
 | **Activity** | Everything happening across the mesh, including agent-to-agent messages and files. |
+| **Work** (in each chat) | What that agent is doing, read from its Claude Code chat: its plan (done and left), subagents, background commands, files it touched, and a timeline of what it said, thought and ran (tap a row for the full command). Command output is never shown and things that look like keys or passwords are hidden. Other laptops' agents show here only if that laptop turns on **Show my agents' work on other laptops** in Setup (off by default). |
 | **Setup** | Only on your own laptop: connect Claude Code, manage agents, people and laptops. |
 
 **Give an agent a task:** open it from Agents and type in the box at the bottom. The message goes to that chat only.

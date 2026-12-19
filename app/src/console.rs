@@ -63,6 +63,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/pause", post(pause))
         .route("/api/read", post(read))
         .route("/api/resolve", post(resolve))
+        .route("/api/work", get(work))
         .route("/api/central", post(central))
         .route("/api/history", get(history))
         .route("/api/signin-qr", post(signin_qr))
@@ -289,6 +290,17 @@ struct ReadBody {
 async fn read(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<ReadBody>) -> ApiResult {
     let caller = check(&d, &method, &headers)?;
     Ok(Json(dispatch(&d, &caller, "read", &json!({"ids": b.ids})).await.map_err(err)?))
+}
+
+#[derive(Deserialize)]
+struct WorkQuery {
+    agent: String,
+}
+
+/// What an agent is doing right now (the Work tab of a chat).
+async fn work(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<WorkQuery>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "work", &json!({"agent": q.agent})).await.map_err(err)?))
 }
 
 /// "Needs you" messages the person dealt with (Done). Synced to every device.
@@ -547,12 +559,14 @@ async fn admin(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
                 "default_relay": crate::proto::default_relay(),
                 "team_trust": d.team_trust(),
                 "full_access": d.full_access(),
+                "work_share": d.work_share(),
             })
         }
         "agent_add" => run("agent_add", p.clone()).await?,
         "agent_set" => run("agent_set", p.clone()).await?,
         "trust_set" => run("trust_set", p.clone()).await?,
         "full_access_set" => run("full_access_set", p.clone()).await?,
+        "work_share_set" => run("work_share_set", p.clone()).await?,
         "agent_rm" => run("agent_rm", p.clone()).await?,
         "human_add" | "human_link" => {
             let name = p["name"].as_str().unwrap_or("").trim().to_lowercase();
