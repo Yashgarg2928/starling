@@ -539,11 +539,13 @@ async fn admin(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
                 "relay": run("relay_status", json!({})).await?,
                 "default_relay": crate::proto::default_relay(),
                 "team_trust": d.team_trust(),
+                "full_access": d.full_access(),
             })
         }
         "agent_add" => run("agent_add", p.clone()).await?,
         "agent_set" => run("agent_set", p.clone()).await?,
         "trust_set" => run("trust_set", p.clone()).await?,
+        "full_access_set" => run("full_access_set", p.clone()).await?,
         "agent_rm" => run("agent_rm", p.clone()).await?,
         "human_add" | "human_link" => {
             let name = p["name"].as_str().unwrap_or("").trim().to_lowercase();

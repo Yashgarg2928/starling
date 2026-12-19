@@ -327,6 +327,15 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let perm = tokio::task::spawn_blocking(move || crate::claude::allow_starling_tools(on)).await?;
             json!({"team": on, "permissions": perm.err().map(|e| format!("{e:#}"))})
         }
+        // Full access for woken agents (no permission prompts). Off by default; owner only.
+        "full_access_get" => json!({"on": d.full_access()}),
+        "full_access_set" => {
+            owner_only(caller)?;
+            let on = p.get("on").and_then(|v| v.as_bool()).ok_or_else(|| anyhow!("missing on"))?;
+            if on { d.store.set("wake_access", "full")? } else { d.store.del("wake_access")? }
+            tracing::info!("full access for woken agents turned {}", if on { "on" } else { "off" });
+            json!({"on": on})
+        }
         "listen_reset" => {
             let Caller::Agent(a) = caller else { bail!("agents only") };
             d.set_listener(a, &crate::paths::new_token());

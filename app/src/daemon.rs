@@ -449,6 +449,11 @@ impl Daemon {
         self.online.lock().unwrap().remove(agent);
     }
 
+    /// Full access for woken agents (`starling full-access on`, or Setup in the console)?
+    pub fn full_access(&self) -> bool {
+        self.store.get("wake_access").ok().flatten().as_deref() == Some("full")
+    }
+
     /// Is a Claude Code session currently attached to this agent?
 /// Does this laptop trust teammates' agents (`starling trust on`)?
     pub fn team_trust(&self) -> bool {
@@ -1015,8 +1020,11 @@ impl Daemon {
              If nothing needs saying (a thank-you, an acknowledgement), answer exactly NO_REPLY and nothing is sent.",
         );
 
-        info!("spawning {} for {} message(s)", a.name, msgs.len());
-        let mut child = spawn_command(cmd)
+        // Full access (the person's choice for this laptop): no permission prompts in the run.
+        // Applied at each wake, so turning it off takes effect on the next message.
+        let cmd = if self.full_access() { with_full_access(cmd) } else { cmd.to_string() };
+        info!("spawning {} for {} message(s){}", a.name, msgs.len(), if self.full_access() { " (full access)" } else { "" });
+        let mut child = spawn_command(&cmd)
             .current_dir(&a.dir)
             .env("STARLING_PROMPT", &prompt)
             .env("STARLING_AGENT", &a.name)
@@ -1836,6 +1844,35 @@ fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
+}
+
+/// A wake command with Claude Code's permission prompts off (`--permission-mode bypassPermissions`).
+/// Claude Code's own hard limits (an organization's managed settings) still apply.
+fn with_full_access(cmd: &str) -> String {
+    if let Some(i) = cmd.find("--permission-mode ") {
+        let start = i + "--permission-mode ".len();
+        let end = cmd[start..].find(' ').map(|n| start + n).unwrap_or(cmd.len());
+        return format!("{}bypassPermissions{}", &cmd[..start], &cmd[end..]);
+    }
+    if cmd.contains("--dangerously-skip-permissions") || !cmd.to_lowercase().contains("claude") {
+        return cmd.to_string();
+    }
+    format!("{cmd} --permission-mode bypassPermissions")
+}
+
+#[cfg(test)]
+mod full_access_tests {
+    use super::with_full_access;
+    #[test]
+    fn swaps_the_permission_mode() {
+        assert_eq!(
+            with_full_access("claude -p \"$P\" --permission-mode acceptEdits --allowedTools mcp__starling"),
+            "claude -p \"$P\" --permission-mode bypassPermissions --allowedTools mcp__starling"
+        );
+        assert_eq!(with_full_access("claude -p --permission-mode auto"), "claude -p --permission-mode bypassPermissions");
+        assert_eq!(with_full_access("claude -p"), "claude -p --permission-mode bypassPermissions");
+        assert_eq!(with_full_access("my-script.sh"), "my-script.sh");
+    }
 }
 
 #[cfg(all(test, unix))]

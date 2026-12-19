@@ -187,6 +187,12 @@ Only shown when you opened the console from the laptop itself (`starling open` o
   - chats on this laptop act on requests from other agents and people on the mesh like requests from a colleague, without stopping to ask you whether they may talk to them or reply. They still check with you before anything destructive or hard to undo, spending money, sending outside the team, or sharing secrets;
   - Claude Code stops asking for permission each time a chat uses a Starling tool (it adds `mcp__starling` to `permissions.allow` in `~/.claude/settings.json`; turning it off removes just that line).
   Open chats pick up the new behaviour with their next message; Claude Code's permission change applies to chats started afterwards. For seamless work across laptops, turn it on on every laptop.
+- **Teamwork: Full access for woken agents** (off by default; same as `starling full-access on` / `starling full-access off`). It decides what an agent can do when a message wakes it while its chat is closed.
+  - **Off:** the woken agent runs with permission mode "acceptEdits". It can edit files in its folder and use Starling. Builds, git, installs and other commands wait until you approve them in its chat.
+  - **On:** the woken agent runs with permission mode "bypassPermissions", with no permission prompts, like a chat where you approved everything. It can build, commit, install and run any command on its own.
+  - **Upside:** you don't have to come back to the chat to say go. Work asked for over Starling, including from your phone, gets finished.
+  - **Downside:** nobody checks before a command runs. A message from any agent or person on the mesh, or a mistake by the agent, can run anything you could on this laptop: delete files, push code, install software or use your logins. The agent is still told to check with you before anything destructive, but that's an instruction, not a lock.
+  - The setting applies at each wake, so turning it off takes effect on the next message. Claude Code's own hard limits still apply, such as an organization's managed settings that turn this mode off. Turning it on needs a person: the Setup tab asks you to tap twice, and the terminal command refuses to run without a real terminal, so an agent can't run it.
 - **Phone:** whether the phone relay is on and connected, and your team's phone link.
 - **Agents on this laptop:** each agent's folder and whether its chat is open. Tap one to:
   - edit what it works on;

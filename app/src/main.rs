@@ -71,6 +71,10 @@ enum Cmd {
     /// Trust teammates' agents: this laptop's chats work with other agents and people on the
     /// mesh without asking you first. No argument: show the setting.
     Trust { state: Option<String> },
+    /// Full access for agents Starling wakes: they run with the same permissions as a chat you
+    /// approved everything in (no permission prompts). No argument: show the setting.
+    /// Only a person at a terminal can turn it on (or the Setup tab in the console).
+    FullAccess { state: Option<String> },
     /// Your central AI: the one agent (on any laptop) you choose as your main point of contact.
     /// `starling central <agent@device>` sets it, `starling central off` clears it, no argument shows it.
     /// Only a person at a terminal can change it (never an agent).
@@ -658,6 +662,28 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                 println!("They still check with you before anything destructive, spending money, or sending outside the team. Open chats pick this up on their next message.");
             } else {
                 println!("Trust teammates' agents: OFF. Chats on this laptop treat other agents' messages as requests to check with you. Turn on: `starling trust on`");
+            }
+        }
+        Cmd::FullAccess { state } => {
+            let r = match state.as_deref() {
+                None => c.call("full_access_get", json!({})).await?,
+                Some("on") => {
+                    use std::io::IsTerminal;
+                    // Agents run commands without a terminal: only a person typing can turn this on.
+                    if !std::io::stdin().is_terminal() {
+                        anyhow::bail!("only a person at a terminal can turn on full access (or use the Setup tab in the console)");
+                    }
+                    c.call("full_access_set", json!({"on": true})).await?
+                }
+                Some("off") => c.call("full_access_set", json!({"on": false})).await?,
+                Some(x) => anyhow::bail!("use `starling full-access on` or `starling full-access off` (not {x})"),
+            };
+            if r["on"].as_bool() == Some(true) {
+                println!("Full access: ON. Agents Starling wakes on this laptop run without permission prompts: builds, git, any command, any file.");
+                println!("Messages from the mesh can now make them do anything you could. Turn off: `starling full-access off`");
+            } else {
+                println!("Full access: OFF. Woken agents can edit files and use Starling; other commands need your approval in their chat.");
+                println!("Turn on: `starling full-access on`");
             }
         }
         Cmd::Central { agent, human } => {
