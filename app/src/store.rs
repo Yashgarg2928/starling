@@ -43,6 +43,9 @@ pub struct StoredMsg {
     /// Last time this row changed here (unix ms): the console's refresh cursor.
     #[serde(default)]
     pub updated_at: i64,
+    /// A "Needs you" message a human has dealt with (answered or marked done).
+    #[serde(default)]
+    pub resolved: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -113,6 +116,7 @@ impl Store {
         add_col(&conn, "agents", "claude_session", "TEXT")?;
         add_col(&conn, "sessions", "admin", "INTEGER NOT NULL DEFAULT 0")?;
         add_col(&conn, "remote_agents", "activity", "TEXT NOT NULL DEFAULT ''")?;
+        add_col(&conn, "messages", "resolved", "INTEGER NOT NULL DEFAULT 0")?;
         if add_col(&conn, "messages", "updated_at", "INTEGER NOT NULL DEFAULT 0")? {
             conn.execute("UPDATE messages SET updated_at=created_at", [])?;
         }
@@ -555,6 +559,34 @@ impl Store {
         }
         Ok(done)
     }
+    /// Mark "Needs you" messages dealt with. Returns the ids that changed.
+    pub fn mark_resolved(&self, ids: &[String]) -> Result<Vec<String>> {
+        let mut done = Vec::new();
+        for id in ids {
+            let n = self.c().execute("UPDATE messages SET resolved=1, updated_at=?2 WHERE id=?1 AND resolved=0", params![id, now_ms()])?;
+            if n > 0 {
+                done.push(id.clone());
+            }
+        }
+        Ok(done)
+    }
+    /// Open "Needs you" messages from `agent` (full address) to `human` (any laptop, or `me`).
+    pub fn open_asks(&self, agent: &str, human: &str) -> Result<Vec<String>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT id, to_addr FROM messages WHERE from_addr=?1 AND resolved=0 AND env LIKE '%\"needs_you\":true%'",
+        )?;
+        let rows = st.query_map([agent], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut v = Vec::new();
+        for r in rows {
+            let (id, to) = r?;
+            let n = split_addr(&to).0;
+            if n == human || n == "me" {
+                v.push(id);
+            }
+        }
+        Ok(v)
+    }
     /// Messages created or changed at or after `since` (unix ms), oldest change first.
     pub fn changed_since(&self, since: i64, limit: usize) -> Result<Vec<StoredMsg>> {
         self.query_msgs("WHERE updated_at>=?1 ORDER BY updated_at", params![since], limit)
@@ -621,7 +653,7 @@ impl Store {
     }
     fn query_msgs(&self, clause: &str, p: impl rusqlite::Params, limit: usize) -> Result<Vec<StoredMsg>> {
         let c = self.c();
-        let sql = format!("SELECT env,direction,read,delivered,error,updated_at FROM messages {clause} LIMIT {limit}");
+        let sql = format!("SELECT env,direction,read,delivered,error,updated_at,resolved FROM messages {clause} LIMIT {limit}");
         let mut st = c.prepare(&sql)?;
         let rows = st.query_map(p, |r| {
             Ok((
@@ -631,11 +663,12 @@ impl Store {
                 r.get::<_, i64>(3)?,
                 r.get::<_, Option<String>>(4)?,
                 r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (env, direction, read, delivered, error, updated_at) = row?;
+            let (env, direction, read, delivered, error, updated_at, resolved) = row?;
             out.push(StoredMsg {
                 env: serde_json::from_str(&env)?,
                 direction,
@@ -643,6 +676,7 @@ impl Store {
                 delivered: delivered != 0,
                 error,
                 updated_at,
+                resolved: resolved != 0,
             });
         }
         Ok(out)
@@ -714,8 +748,31 @@ mod tests {
     fn env(id: &str, from: &str, to: &str, body: &str, reply_to: Option<&str>, at: i64) -> Envelope {
         Envelope {
             v: 1, id: id.into(), from: from.into(), to: to.into(), body: body.into(), attachments: vec![],
-            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false,
+            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false,
         }
+    }
+
+    #[test]
+    fn needs_you_open_and_resolved() {
+        let dir = std::env::temp_dir().join(format!("starling-test-ny-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = Store::open(&dir.join("t.db")).unwrap();
+        let mut q = env("q", "bot@d1", "yash@d1", "which one?", None, 1);
+        q.needs_you = true;
+        st.insert_msg(&q, "local").unwrap();
+        let mut q2 = env("q2", "bot@d1", "madhvan@d2", "and you?", None, 2);
+        q2.needs_you = true;
+        st.insert_msg(&q2, "out").unwrap();
+        st.insert_msg(&env("r", "bot@d1", "yash@d1", "just a report", None, 3), "local").unwrap();
+        assert_eq!(st.open_asks("bot@d1", "yash").unwrap(), vec!["q".to_string()]);
+        assert_eq!(st.open_asks("bot@d1", "madhvan").unwrap(), vec!["q2".to_string()]);
+        assert_eq!(st.mark_resolved(&["q".into()]).unwrap(), vec!["q".to_string()]);
+        assert!(st.mark_resolved(&["q".into()]).unwrap().is_empty());
+        assert!(st.open_asks("bot@d1", "yash").unwrap().is_empty());
+        let all = st.recent(10).unwrap();
+        assert!(all.iter().find(|m| m.env.id == "q").unwrap().resolved);
+        assert!(!all.iter().find(|m| m.env.id == "q2").unwrap().resolved);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

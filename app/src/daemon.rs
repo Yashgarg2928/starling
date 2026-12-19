@@ -293,7 +293,9 @@ impl Daemon {
                 ));
             }
             n.push_str(
-                " When a conversation with another agent is finished, call end_thread with the last message's id instead of \
+                " When you need a human to answer a question, decide something or do something, send it with \
+                 needs_you=true: it goes to their \"Needs you\" list until they answer. Plain updates and reports go without it. \
+                 When a conversation with another agent is finished, call end_thread with the last message's id instead of \
                  sending \"no reply needed\" or an acknowledgement. Messages marked auto=\"true\" are another agent's automatic \
                  report-back: answer only if there's something new to say.",
             );
@@ -415,6 +417,16 @@ impl Daemon {
     }
 
     /// Mark human-addressed messages read here and on every other device.
+    /// A human dealt with these "Needs you" messages: everywhere on the mesh.
+    pub async fn resolve(&self, ids: &[String]) -> Result<()> {
+        let done = self.store.mark_resolved(ids)?;
+        if !done.is_empty() {
+            self.broadcast(Frame::Resolved { ids: done }).await;
+            self.new_msg.notify_waiters();
+        }
+        Ok(())
+    }
+
     pub async fn human_read(&self, ids: &[String]) -> Result<()> {
         let done = self.store.mark_read_human(ids, |n| self.is_human(n))?;
         if !done.is_empty() {
@@ -513,21 +525,7 @@ impl Daemon {
     // Sending
     // ------------------------------------------------------------------
 
-    /// Send a message from a local agent (or from the human, `me`).
-    pub async fn send(
-        self: &Arc<Self>,
-        from_agent: &str,
-        is_human: bool,
-        to: &str,
-        body: &str,
-        reply_to: Option<String>,
-        files: Vec<PathBuf>,
-    ) -> Result<StoredMsg> {
-        self.send_ex(from_agent, is_human, to, body, reply_to, files, false, false).await
-    }
-
-    /// `send` with the daemon-set flags: `auto` (a woken agent's automatic final answer) and
-    /// `end` (the sender closed the conversation; doesn't wake the receiver).
+    /// `send` with the daemon-set flags (see SendFlags).
     #[allow(clippy::too_many_arguments)]
     pub async fn send_ex(
         self: &Arc<Self>,
@@ -537,9 +535,9 @@ impl Daemon {
         body: &str,
         reply_to: Option<String>,
         files: Vec<PathBuf>,
-        auto: bool,
-        end: bool,
+        flags: SendFlags,
     ) -> Result<StoredMsg> {
+        let SendFlags { auto, end, needs_you } = flags;
         if body.len() > MAX_BODY {
             bail!("message too long ({} bytes, max {}): send it as a file instead", body.len(), MAX_BODY);
         }
@@ -593,7 +591,18 @@ impl Daemon {
             created_at: now_ms(),
             auto: auto && !is_human,
             end: end && !is_human,
+            needs_you: needs_you && !is_human && self.is_human(split_addr(&to).0),
         };
+        // A person answering an agent deals with whatever it asked them.
+        if is_human {
+            let (agent, _) = split_addr(&to);
+            if !self.is_human(agent)
+                && let Ok(ids) = self.store.open_asks(&to, from_agent)
+                && !ids.is_empty()
+            {
+                let _ = self.resolve(&ids).await;
+            }
+        }
         self.route(env).await
     }
 
@@ -613,7 +622,7 @@ impl Daemon {
         self.store.close_thread(id, &me)?;
         let note = note.trim();
         let body = if note.is_empty() { "(conversation closed)".to_string() } else { note.chars().take(2000).collect() };
-        self.send_ex(agent, false, &other, &body, Some(id.to_string()), vec![], false, true).await
+        self.send_ex(agent, false, &other, &body, Some(id.to_string()), vec![], SendFlags { end: true, ..Default::default() }).await
     }
 
     /// Should this message start (or interrupt) the agent? Humans always do. A closing note,
@@ -986,7 +995,7 @@ impl Daemon {
             if let Err(e) = res {
                 warn!("spawn {} failed: {e:#}", a.name);
                 let _ = d
-                    .send_ex(&a.name, false, &env.from, &format!("(auto-reply) I could not process your message: {e:#}"), Some(env.id.clone()), vec![], true, false)
+                    .send_ex(&a.name, false, &env.from, &format!("(auto-reply) I could not process your message: {e:#}"), Some(env.id.clone()), vec![], SendFlags { auto: true, ..Default::default() })
                     .await;
             }
         });
@@ -1068,7 +1077,7 @@ impl Daemon {
             reply.truncate(cut);
             reply.push_str("\n…(truncated)");
         }
-        self.send_ex(&a.name, false, &last.from, &reply, Some(last.id.clone()), vec![], true, false).await?;
+        self.send_ex(&a.name, false, &last.from, &reply, Some(last.id.clone()), vec![], SendFlags { auto: true, ..Default::default() }).await?;
         Ok(())
     }
 
@@ -1561,6 +1570,9 @@ impl Daemon {
             Frame::Read { ids } => {
                 self.store.mark_read_human(&ids, |n| self.is_human(n))?;
             }
+            Frame::Resolved { ids } => {
+                self.store.mark_resolved(&ids)?;
+            }
             Frame::Central { list } => {
                 let mut changed = false;
                 for x in list.iter().filter(|x| valid_name(&x.human)) {
@@ -1844,6 +1856,17 @@ fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
+}
+
+/// Flags on a message that the sending daemon sets (never the agent's own text).
+#[derive(Default, Clone, Copy)]
+pub struct SendFlags {
+    /// A woken agent's automatic final answer.
+    pub auto: bool,
+    /// The sender closed the conversation (end_thread): doesn't wake the receiver.
+    pub end: bool,
+    /// An agent asks a human something (their "Needs you" list).
+    pub needs_you: bool,
 }
 
 /// A wake command with Claude Code's permission prompts off (`--permission-mode bypassPermissions`).

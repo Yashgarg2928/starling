@@ -208,7 +208,8 @@ fn tools() -> Value {
             "to": {"type": "string", "description": "agent@device, or a human's name (yash, madhvan, me)"},
             "text": {"type": "string", "description": "Message text (max 64 KB; send bigger content as a file)"},
             "files": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files to send"},
-            "reply_to": {"type": "string", "description": "Id of the message you are replying to"}},
+            "reply_to": {"type": "string", "description": "Id of the message you are replying to"},
+            "needs_you": {"type": "boolean", "description": "Only for messages to a human: true when you ask them a question or to decide or do something. It goes to their Needs you list until they answer. Leave it off for updates and reports."}},
           "required": ["to"]}},
         {"name": "inbox", "description": "Read your messages (unread by default; marks them read). Files sent to you show their local path once downloaded.",
          "inputSchema": {"type": "object", "properties": {

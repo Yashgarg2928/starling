@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 7;
+pub const CONSOLE_REV: u32 = 8;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -62,6 +62,10 @@ pub struct Envelope {
     /// The sender closed this conversation (end_thread): delivered without waking anyone.
     #[serde(default, skip_serializing_if = "is_false")]
     pub end: bool,
+    /// The agent asks the human a question or to do something (the "Needs you" list), rather
+    /// than just reporting. Only meaningful for messages to a human.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub needs_you: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -174,6 +178,8 @@ pub enum Frame {
     Relay { url: String, mesh: String, secret: String, updated_at: i64 },
     /// A human read or answered these messages: mark them read here too (human inboxes only).
     Read { ids: Vec<String> },
+    /// A human dealt with these "Needs you" messages (answered them or marked them done).
+    Resolved { ids: Vec<String> },
     /// A copy of a message for the human's mesh-wide view. Never delivered to agents.
     Observe { env: Envelope },
     /// Each human's central AI (chosen only from the console or the CLI).

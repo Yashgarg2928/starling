@@ -62,6 +62,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/send", post(send))
         .route("/api/pause", post(pause))
         .route("/api/read", post(read))
+        .route("/api/resolve", post(resolve))
         .route("/api/central", post(central))
         .route("/api/history", get(history))
         .route("/api/signin-qr", post(signin_qr))
@@ -288,6 +289,12 @@ struct ReadBody {
 async fn read(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<ReadBody>) -> ApiResult {
     let caller = check(&d, &method, &headers)?;
     Ok(Json(dispatch(&d, &caller, "read", &json!({"ids": b.ids})).await.map_err(err)?))
+}
+
+/// "Needs you" messages the person dealt with (Done). Synced to every device.
+async fn resolve(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<ReadBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "resolve", &json!({"ids": b.ids})).await.map_err(err)?))
 }
 
 #[derive(Deserialize)]
@@ -672,6 +679,7 @@ async fn push_test(State(d): State<Arc<Daemon>>, method: Method, headers: Header
         created_at: now_ms(),
         auto: false,
         end: false,
+        needs_you: false,
     };
     let n = d.push_to_human(&me, &env, Some("Notifications work. You'll get one when an agent needs you.")).await.map_err(err)?;
     Ok(Json(json!({"sent": n})))

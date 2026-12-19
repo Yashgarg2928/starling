@@ -245,7 +245,8 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             if text.is_empty() && files.is_empty() {
                 bail!("nothing to send: give 'text' and/or 'files'");
             }
-            let m = d.send(&who, is_human, &to, &text, s(p, "reply_to"), files).await?;
+            let needs_you = p.get("needs_you").and_then(|v| v.as_bool()).unwrap_or(false);
+            let m = d.send_ex(&who, is_human, &to, &text, s(p, "reply_to"), files, crate::daemon::SendFlags { needs_you, ..Default::default() }).await?;
             let status = if m.delivered {
                 "delivered".to_string()
             } else if let Some(e) = m.error.as_ref().filter(|e| e.starts_with("refused")) {
@@ -354,6 +355,17 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                 .unwrap_or_default();
             d.human_read(&ids).await?;
+            json!("ok")
+        }
+        // A human dealt with "Needs you" messages (the Done button).
+        "resolve" => {
+            human_only(caller)?;
+            let ids: Vec<String> = p
+                .get("ids")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            d.resolve(&ids).await?;
             json!("ok")
         }
         "pause" => {

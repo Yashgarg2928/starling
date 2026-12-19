@@ -96,8 +96,8 @@ Open the console (`starling open`, or http://127.0.0.1:7777).
 
 | Screen | What it's for |
 |---|---|
-| **Inbox** | Questions agents asked *you*. Reply, mark Done, or hand one to the other founder. |
-| **Agents** | Every agent on every laptop, with a dot: green working, blue listening (its chat is open and waiting), grey idle. Tap one to open its conversation. |
+| **Needs you** | Only what an agent asked of *you*: a question, a decision, something to do (agents send these with `needs_you`). Reply, mark Done, or hand one to the other founder. Each stays until it's answered. |
+| **Agents** | Every agent on every laptop, with a dot: green working, blue listening (its chat is open and waiting), grey idle. A blue number is how many of its messages you haven't seen; it clears when you open that chat, no reply needed. Tap one to open its conversation. On a wide screen, drag agents onto the right side to see several chats side by side (drop on a chat's left or right edge to open beside it, in the middle to swap it; drag a chat's title bar to move it; + adds a pane, x closes one). |
 | **Activity** | Everything happening across the mesh, including agent-to-agent messages and files. |
 | **Setup** | Only on your own laptop: connect Claude Code, manage agents, people and laptops. |
 
@@ -155,7 +155,7 @@ On iPhone (iOS 16.4 or newer):
 
 1. Add Starling to your Home Screen first (step 3 above). iPhones only allow notifications for Home Screen apps, not for pages in Safari.
 2. Open Starling **from the Home Screen icon**.
-3. Tap **Turn on** on the "Get notified" card in the Inbox, or tap your name, then **Notifications**, then **Turn on notifications on this device**. Allow notifications when iOS asks.
+3. Tap **Turn on** on the "Get notified" card in Needs you, or tap your name, then **Notifications**, then **Turn on notifications on this device**. Allow notifications when iOS asks.
 4. Tap **Send a test**. A notification should arrive within a few seconds.
 
 On Android (Chrome) and on laptops, the same button works in the browser, without adding to the Home Screen.

@@ -43,6 +43,8 @@ main{flex:1;min-height:0;display:flex;position:relative}
 nav#tabs{flex:0 0 auto;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
 nav#tabs button,#rail .nav{display:flex;align-items:center;justify-content:center;gap:7px;height:var(--tabh);color:var(--faint);font-size:13px;font-weight:600;position:relative}
 nav#tabs button svg{width:20px;height:20px}
+nav#tabs button{flex-direction:column;gap:3px;font-size:10.5px;height:calc(var(--tabh) + 4px);white-space:nowrap}
+nav#tabs button .count{position:absolute;top:3px;left:calc(50% + 6px);min-width:17px;height:17px;font-size:10.5px;padding:0 5px}
 nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .count{min-width:19px;height:19px;padding:0 6px;border-radius:10px;background:var(--amber);color:#1d1404;font-size:11.5px;font-weight:800;display:inline-grid;place-items:center}
 
@@ -115,6 +117,15 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .agent .ln{color:var(--dim);font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agent .rt{display:flex;flex-direction:column;align-items:flex-end;gap:6px;color:var(--faint);font-size:12px}
 .ask{width:9px;height:9px;border-radius:50%;background:var(--amber)}
+.count.unread{background:var(--blue,#7aa2ff);color:#0b0d12}
+.agent.unread .nm{color:var(--text)} .agent.unread .ln{color:var(--text)}
+.newdiv{align-self:stretch;display:flex;align-items:center;gap:10px;color:var(--blue,#7aa2ff);font-size:12px;font-weight:700;margin:8px 0}
+.newdiv::before,.newdiv::after{content:'';flex:1;height:1px;background:currentColor;opacity:.4}
+.needtag{display:inline-block;font-size:11.5px;font-weight:700;color:var(--amber);margin:0 0 4px}
+.th .tacts{display:none;margin-left:auto;gap:2px}
+.th .tacts button{width:34px;height:34px;display:grid;place-items:center;color:var(--dim);border-radius:8px}
+.th .tacts button:hover{background:var(--s2);color:var(--text)}
+.th .tacts svg{width:17px;height:17px}
 
 /* ---------- thread ---------- */
 .thread{display:flex;flex-direction:column;height:100%}
@@ -233,8 +244,26 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
   #rail .nav.on{background:var(--s1)}
   #rail .nav .count{margin-left:auto}
   #view{flex:0 0 400px;border-right:1px solid var(--line)}
-  #pane{display:block;flex:1;min-width:0}
+  #pane{display:block;flex:1;min-width:0;position:relative}
   #pane .empty{padding-top:30vh}
+  #pane .grid{display:grid;height:100%;gap:1px;background:var(--line)}
+  #pane .tile{background:var(--bg);min-width:0;min-height:0;display:flex;flex-direction:column;position:relative;overflow:hidden}
+  #pane .tile .thread{height:100%;min-height:0}
+  #pane .tile .th{cursor:grab}
+  #pane .tile.focus .th{background:var(--s1)}
+  #pane .tile .th .tacts{display:flex}
+  #pane .tile .th .back{display:none}
+  #pane .tile .th > div:nth-child(2){flex:1;min-width:0}
+  #pane .tile .th .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #pane .tile .th .st{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #pane .tile .th .st .dot{display:inline-block;vertical-align:middle;margin-right:4px}
+  #pane .tile.pick{overflow-y:auto}
+  #pane .tile.pick .ph{padding:18px 16px 6px;color:var(--dim);font-size:13.5px;display:flex;align-items:center}
+  #pane .tile.pick .ph .tacts{display:flex;margin-left:auto}
+  #pane .drop{position:absolute;pointer-events:none;border:2px solid var(--blue,#7aa2ff);background:rgba(122,162,255,.12);border-radius:6px;z-index:5;display:none}
+  #pane.dragging .tile *{pointer-events:none}
+  main.split #view{flex:0 0 300px}
+  .agent[draggable=true]{cursor:pointer}
   main.full #view{flex:1;border-right:0}
   main.full #pane{display:none}
   main.full .sec,main.full .vh{max-width:720px}
@@ -274,8 +303,8 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
   <main>
     <aside id="rail">
       <button class="nav" data-go="central">Central</button>
-      <button class="nav" data-go="inbox">Inbox<span class="count hidden" data-n></span></button>
-      <button class="nav" data-go="agents">Agents</button>
+      <button class="nav" data-go="needs">Needs you<span class="count hidden" data-n></span></button>
+      <button class="nav" data-go="agents">Agents<span class="count unread hidden" data-u></span></button>
       <button class="nav" data-go="activity">Activity</button>
       <button class="nav hidden" data-go="setup" data-admin>Setup</button>
     </aside>
@@ -284,8 +313,8 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
   </main>
   <nav id="tabs">
     <button data-go="central"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.5"/></svg>Central</button>
-    <button data-go="inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/></svg>Inbox<span class="count hidden" data-n></span></button>
-    <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents</button>
+    <button data-go="needs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>Needs you<span class="count hidden" data-n></span></button>
+    <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents<span class="count unread hidden" data-u></span></button>
     <button data-go="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Activity</button>
     <button data-go="setup" data-admin class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Setup</button>
   </nav>
@@ -320,11 +349,14 @@ const IC = {
 let S = null;                    // last /api/state (meta)
 const M = new Map();             // id -> message
 let cursor = 0, sorted = [], dirty = true;
-let route = {v:'inbox'};
+let route = {v:'agents'};
 const ui = {drafts:{}, files:{}, filter:'all', othersOpen:false, open:new Set(), pickName:null,
   vplay:new Set(),   // videos the person tapped to play
   noOlder:{},        // conversations ('' = all traffic) with nothing older on the laptop
-  acShow:250};       // how many events Activity shows
+  acShow:250,        // how many events Activity shows
+  panes: JSON.parse(localStorage.getItem('starling_panes')||'[]'), // wide screens: the chats side by side
+  focus: 0,          // the pane a click in the agent list opens into
+  seenFrom:{}};      // per chat: the first message that was new when it was opened
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -338,9 +370,15 @@ const humanLabel = a => isMe(a) ? 'You' : title(local(a));
 const COLORS = ['#7aa2ff','#f59e8b','#6fd3b0','#d9a6ff','#f5c76b','#8fd0ff'];
 function colorOf(n){ if(n==='me') return '#aab2c4'; let h=0; for(const c of n) h=(h*31+c.charCodeAt(0))>>>0; return COLORS[h%COLORS.length]; }
 const avatar = (n, size) => `<span class="av" style="background:${colorOf(n)}${size?`;width:${size}px;height:${size}px;font-size:${Math.round(size*.42)}px`:''}">${esc(n==='me'?'O':n[0])}</span>`;
-// The legacy `me` inbox is shared: everyone sees messages "to anyone".
-function mine(){ return msgs().filter(m => isHuman(m.to) && !m.read && !isMe(m.from) && (isMe(m.to) || local(m.to)==='me')); }
-function othersWaiting(){ return msgs().filter(m => isHuman(m.to) && !m.read && !isMe(m.to) && local(m.to)!=='me' && !isMe(m.from)); }
+// Messages to the signed-in person (the legacy `me` inbox is shared: "to anyone" counts too).
+const toMe = m => isHuman(m.to) && (isMe(m.to) || local(m.to)==='me') && !isMe(m.from);
+// Not seen yet: they clear when the person opens that chat. No reply needed.
+function mine(){ return msgs().filter(m => toMe(m) && !m.read); }
+function unreadFrom(addr){ return mine().filter(m => m.from===addr); }
+// Needs you: an agent asked a question or for something to be done (needs_you), or another
+// person handed over a question. Stays until answered or marked done.
+function needs(){ return msgs().filter(m => toMe(m) && !m.resolved && (m.needs_you || origin(m))); }
+function othersWaiting(){ return msgs().filter(m => m.needs_you && !m.resolved && isHuman(m.to) && !isMe(m.to) && local(m.to)!=='me' && !isMe(m.from)); }
 function msgs(){ if(dirty){ sorted=[...M.values()].sort((a,b)=>a.created_at-b.created_at || (a.id<b.id?-1:1)); dirty=false; } return sorted; }
 function agents(){ return S?.agents || []; }
 function agentByAddr(a){ return agents().find(x => x.address === a); }
@@ -555,22 +593,23 @@ function onRoute(){
   const h = location.hash;
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
-  else { const v=(h.match(/^#\/(\w+)/)||[])[1]; route={v:['central','inbox','agents','activity','setup'].includes(v)?v:'inbox'}; if(wide()) route.addr = paneAddr; }
+  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','setup'].includes(v)?v:'agents'}; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
 const wide = () => matchMedia('(min-width:900px)').matches;
-let mounted = null, paneMounted = null, paneAddr = null;
+let mounted = null;
 
 // ============ render ============
 function render(){
   if (!S) return;
-  const n = mine().length, me = meName();
-  setBadge(n);
+  const n = needs().length, u = mine().length, me = meName();
+  setBadge(n + u);
   $('meBtn').innerHTML = avatar(me) + esc(title(me));
   renderNudge();
-  document.title = (n?`(${n}) `:'') + 'Starling - ' + title(me);
+  document.title = (n+u?`(${n+u}) `:'') + 'Starling - ' + title(me);
   document.querySelectorAll('[data-n]').forEach(el=>{ el.textContent=n; el.classList.toggle('hidden', !n); });
+  document.querySelectorAll('[data-u]').forEach(el=>{ el.textContent=u; el.classList.toggle('hidden', !u); });
   $('stopBtn').classList.toggle('hidden', !!S.paused);
   $('banner').classList.toggle('hidden', !S.paused);
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
@@ -579,13 +618,14 @@ function render(){
   document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central');
   document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
 
-  // On wide screens the thread lives in the right pane; on phones it replaces the view.
-  const v = $('view'), pane = $('pane');
+  // On wide screens chats live in the panes on the right (side by side); on phones a chat
+  // replaces the view.
+  const v = $('view');
   if (wide()){
-    if (route.v==='thread'){ paneAddr = route.addr; route = {v: route.from||'agents', addr: paneAddr}; history.replaceState(null,'','#/'+route.v); }
+    if (route.v==='thread'){ const a = route.addr; route = {v: route.from||'agents'}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
+    document.querySelector('main').classList.toggle('split', ui.panes.length > 1);
     mountView(v, route.v);
-    if (paneAddr){ if(paneMounted!==paneAddr){ paneMounted=paneAddr; pane.innerHTML=''; mountThread(pane, paneAddr); } updateThread(pane, paneAddr); }
-    else if (paneMounted!=='none'){ paneMounted='none'; pane.innerHTML='<div class="empty">Choose an agent to see its conversation.</div>'; }
+    if (route.v !== 'setup' && route.v !== 'central') renderPanes(); // hidden then: don't mark anything seen
   } else {
     if (route.v==='thread'){ if(mounted!=='t:'+route.addr){ mounted='t:'+route.addr; v.innerHTML=''; mountThread(v, route.addr); } updateThread(v, route.addr); }
     else mountView(v, route.v);
@@ -596,7 +636,7 @@ function mountView(v, name){
   if (mounted!==name){ mounted=name; v.innerHTML=''; v.scrollTop=0; MOUNT[name](v); }
   UPDATE[name](v);
 }
-window.addEventListener('resize', ()=>{ mounted=null; paneMounted=null; render(); });
+window.addEventListener('resize', ()=>{ mounted=null; $('pane').innerHTML=''; render(); });
 
 // Keyed list: reuses nodes, only re-renders the part that changed, never touches inputs.
 function sync(box, items, key, html, extra){
@@ -682,12 +722,14 @@ function autosize(t){ t.style.height='auto'; t.style.height=Math.min(t.scrollHei
 
 const MOUNT = {}, UPDATE = {};
 
-// ---------- Inbox ----------
-MOUNT.inbox = v => { v.innerHTML = `<div class="vh"><h1>Inbox</h1></div><div id="ibNudge"></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you.</div><div class="others" id="ibOthers"></div>`; };
+// ---------- Needs you ----------
+// Only what an agent asked of you (a question, a decision, something to do). Everything else
+// is just a chat message with an unread badge.
+MOUNT.needs = v => { v.innerHTML = `<div class="vh"><h1>Needs you</h1></div><div id="ibNudge"></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you. Agents put questions and requests for you here.</div><div class="others" id="ibOthers"></div>`; };
 // A hand-off from the other founder points (reply_to) at the agent's original question.
 function origin(m){ if(!isHuman(m.from) || !m.reply_to) return null; const o=M.get(m.reply_to); return o && !isHuman(o.from) ? o : null; }
-UPDATE.inbox = v => {
-  const list = mine().slice().reverse();
+UPDATE.needs = v => {
+  const list = needs().slice().reverse();
   $('ibEmpty').classList.toggle('hidden', list.length>0);
   sync($('ibList'), list.map(m=>Object.assign(m,{_cls:'card'})), m=>m.id, m=>{
     const o = origin(m), src = o || m;
@@ -718,12 +760,12 @@ UPDATE.inbox = v => {
 // ---------- Agents ----------
 MOUNT.agents = v => { v.innerHTML = `<div class="vh"><h1>Agents</h1><button class="act" data-act="newtask">New task</button></div><div id="agList"></div>`; };
 function lastOf(addr){ const l=msgs(); for(let i=l.length-1;i>=0;i--){ if(l[i].from===addr) return l[i]; } return null; }
-function asksMe(addr){ return mine().some(m=>m.from===addr); }
+function asksMe(addr){ return needs().some(m=>m.from===addr); }
 function agentRowHtml(a){
-  const [k, word] = stateOf(a), last = lastOf(a.address);
+  const [k, word] = stateOf(a), last = lastOf(a.address), un = unreadFrom(a.address).length;
   const line = a.activity || (last && (last.body || (last.attachments||[]).map(x=>x.name).join(', '))) || a.description || word;
   return `<span class="dot ${k}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(line)}</div></div>
-    <div class="rt">${last?ago(last.created_at):''}${asksMe(a.address)?'<span class="ask" title="Waiting on you"></span>':''}</div>`;
+    <div class="rt">${last?ago(last.created_at):''}<span style="display:flex;gap:6px;align-items:center">${asksMe(a.address)?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</span></div>`;
 }
 UPDATE.agents = v => {
   const box = $('agList'); const items = [];
@@ -733,48 +775,69 @@ UPDATE.agents = v => {
   for (const d of names){
     const di = devs.find(x=>x.name===d);
     items.push({k:'g:'+d, _cls:'grp', h:`${esc(d)}${di&&!di.online?' &middot; offline':''}`});
-    for (const a of groups[d]) items.push({k:a.address, _cls:'agent'+((wide()&&paneAddr===a.address)?' on':''), a, h:agentRowHtml(a)});
+    for (const a of groups[d]) items.push({k:a.address, _cls:'agent'+((wide()&&ui.panes.includes(a.address))?' on':'')+(unreadFrom(a.address).length?' unread':''), a, h:agentRowHtml(a)});
   }
   if (!items.length) items.push({k:'empty', _cls:'empty', h:'No agents yet. In any Claude Code chat, say <code>Join Starling as api</code>.'});
-  sync(box, items, i=>i.k, i=>i.h);
+  sync(box, items, i=>i.k, i=>i.h, el=>{ if (el.dataset.k.includes('@')) el.draggable = true; });
 };
 
 // ---------- Thread ----------
+// One conversation. Several can be on screen at once (panes), so everything inside is found
+// relative to the thread element, never by id.
+const IC2 = {
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
 function mountThread(v, addr){
-  v.innerHTML = `<div class="thread"><div class="th"><button class="back" data-act="back" aria-label="Back">${IC.back}</button>
-      <div><div class="nm">${esc(local(addr))}</div><div class="st" id="thSt"></div></div></div>
-    <div class="msgs" id="thMsgs"></div>
-    <div class="pend hidden" id="thPend"></div>
+  v.innerHTML = `<div class="thread" data-addr="${esc(addr)}"><div class="th" draggable="true"><button class="back" data-act="back" aria-label="Back">${IC.back}</button>
+      <div style="min-width:0"><div class="nm">${esc(local(addr))}</div><div class="st thSt"></div></div>
+      <div class="tacts"><button data-act="pane-add" aria-label="Add a pane" title="Add a pane next to this one">${IC2.plus}</button><button data-act="pane-close" aria-label="Close" title="Close this pane">${IC2.x}</button></div></div>
+    <div class="msgs thMsgs"></div>
+    <div class="pend thPend hidden"></div>
     <div class="composer"><button class="clip" data-act="attach" aria-label="Attach a file">${IC.clip}</button>
-      <textarea id="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
+      <textarea class="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
       <button class="send" data-act="tsend" aria-label="Send">${IC.send}</button></div></div>`;
-  if (wide()) v.querySelector('.back').classList.add('hidden');
-  const t = v.querySelector('#thText'); t.value = ui.drafts['t'+addr]||''; autosize(t);
+  if (wide() && !v.closest('.tile')) v.querySelector('.back').classList.add('hidden');
+  const th = v.querySelector('.thread');
+  const t = th.querySelector('.thText'); t.value = ui.drafts['t'+addr]||''; autosize(t);
   t.addEventListener('input', ()=>{ ui.drafts['t'+addr]=t.value; autosize(t); });
-  t.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey && wide()){ e.preventDefault(); sendThread(); } });
+  t.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey && wide()){ e.preventDefault(); sendThread(addr); } });
   // Paste files straight from the clipboard (a screenshot, an image copied from a page, files
   // copied in Finder or Explorer), or drop them on the conversation. Plain text pastes as usual.
-  t.addEventListener('paste', e=>{ const f = clipFiles(e.clipboardData); if (!f.length) return; e.preventDefault(); stageFiles(f); });
-  const th = v.querySelector('.thread');
+  t.addEventListener('paste', e=>{ const f = clipFiles(e.clipboardData); if (!f.length) return; e.preventDefault(); stageFiles(addr, f); });
   th.addEventListener('dragover', e=>{ if ([...(e.dataTransfer?.types||[])].includes('Files')) e.preventDefault(); });
-  th.addEventListener('drop', e=>{ const f = clipFiles(e.dataTransfer); if (!f.length) return; e.preventDefault(); stageFiles(f); });
-  const mb = v.querySelector('#thMsgs'); mb._first = true; mb.dataset.addr = addr;
+  th.addEventListener('drop', e=>{ const f = clipFiles(e.dataTransfer); if (!f.length) return; e.preventDefault(); e.stopPropagation(); stageFiles(addr, f); });
+  const mb = th.querySelector('.thMsgs'); mb._first = true;
+  // Opening the chat is what makes its new messages "seen": remember where they started.
+  ui.seenFrom[addr] = unreadFrom(addr)[0]?.id || null;
   // Scrolled to the top: fetch the earlier part of this conversation from the laptop.
   mb.addEventListener('scroll', ()=>{ if (mb.scrollTop < 60 && !ui.noOlder[addr]) loadOlder(addr); }, {passive:true});
-  renderPend();
+  renderPend(addr);
+  // Nothing of this conversation in the recent traffic we loaded: fetch its latest page.
+  if (!msgs().some(m=>m.from===addr || m.to===addr)) loadOlder(addr);
+}
+// The chat is on screen: its messages to me count as seen (synced to every device).
+const seeing = new Set();
+async function markSeen(addr){
+  if (document.hidden || seeing.has(addr)) return;
+  const ids = unreadFrom(addr).map(m=>m.id); if (!ids.length) return;
+  seeing.add(addr);
+  try{ await api(BASE+'/api/read', {ids}); for (const id of ids){ const m=M.get(id); if (m) m.read = true; } dirty = true; render(); }
+  catch(e){} finally{ seeing.delete(addr); }
 }
 function updateThread(v, addr){
   const a = agentByAddr(addr), [k, word] = stateOf(a);
-  const st = v.querySelector('#thSt');
+  const st = v.querySelector('.thSt');
   const sh = `<span class="dot ${k}"></span>${esc(word)}${a?' &middot; '+esc(a.device):''}${a?.activity?' &middot; '+esc(a.activity):''}`;
   if (st._h!==sh){ st._h=sh; st.innerHTML=sh; }
   const list = msgs().filter(m=>m.from===addr || m.to===addr);
-  const box = v.querySelector('#thMsgs');
+  const box = v.querySelector('.thMsgs');
   const atBottom = box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const items = []; let lastDay = '';
   if (!ui.noOlder[addr]) items.push({k:'older', _cls:'older', h:`<button class="link" data-act="older" data-a="${esc(addr)}">Earlier messages</button>`});
   for (const m of list){
     const d = dayLabel(m.created_at); if (d!==lastDay){ lastDay=d; items.push({k:'d'+d, _cls:'day', h:esc(d)}); }
+    if (m.id === ui.seenFrom[addr]) items.push({k:'new', _cls:'newdiv', h:'New'});
     const human = isHuman(m.from) || isHuman(m.to);
     if (!human){
       const other = m.from===addr ? m.to : m.from;
@@ -784,13 +847,15 @@ function updateThread(v, addr){
     const out = isHuman(m.from), hn = local(out ? m.from : m.to);
     const lbl = out ? (isMe(m.from) ? '' : title(hn)) : (local(m.to)==='me' || isMe(m.to) ? '' : 'to ' + title(hn));
     const err = m.error && !m.delivered ? `<div class="err">${/^refused/.test(m.error)?esc(m.error):'Queued: laptop offline'}</div>` : '';
-    items.push({k:m.id, _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
+    const need = m.needs_you && !out ? `<div class="needtag">${m.resolved ? 'Asked you' : 'Needs you'}${!m.resolved && toMe(m) ? ` &middot; <button class="link" data-act="done" data-id="${esc(m.id)}">Done</button>` : ''}</div>` : '';
+    items.push({k:m.id, _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
   }
   if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
   sync(box, items, i=>i.k, i=>i.h);
   if (atBottom){ box.scrollTop = box.scrollHeight; box._first = false; }
+  markSeen(addr);
 }
-function threadAddr(){ if (route.v==='central') return S?.central?.agent || null; return wide() ? paneAddr : route.addr; }
+function threadsOf(addr){ return [...document.querySelectorAll('.thread')].filter(t=>t.dataset.addr===addr); }
 // Files on a clipboard or a drop. A pasted screenshot arrives as "image.png" (or with no name):
 // give it a dated name so several pastes don't collide.
 function clipFiles(dt){
@@ -805,27 +870,28 @@ function clipFiles(dt){
     return new File([x], `pasted-${stamp}${f.length>1?'-'+(i+1):''}.${ext}`, {type: x.type});
   });
 }
-function stageFiles(f){ const k = threadAddr(); if (!k) return;
-  ui.files[k] = (ui.files[k]||[]).concat(f); renderPend();
+function stageFiles(addr, f){ if (!addr) return;
+  ui.files[addr] = (ui.files[addr]||[]).concat(f); renderPend(addr);
   toast(f.length===1 ? `Added ${f[0].name}: press Send` : `Added ${f.length} files: press Send`); }
-function renderPend(){ const el=$('thPend'); if(!el) return; const f=ui.files[threadAddr()]||[]; el.classList.toggle('hidden', !f.length);
-  el.innerHTML = f.map(x=>`<span>${esc(x.name)} &middot; ${size(x.size)}</span>`).join('') + (f.length?'<button class="link" data-act="clearfiles">Remove</button>':''); }
-async function sendThread(){
-  const addr = threadAddr(), t = $('thText'), text = t.value.trim(), files = ui.files[addr]||[];
+function renderPend(addr){ const f=ui.files[addr]||[];
+  for (const th of threadsOf(addr)){ const el = th.querySelector('.thPend'); el.classList.toggle('hidden', !f.length);
+    el.innerHTML = f.map(x=>`<span>${esc(x.name)} &middot; ${size(x.size)}</span>`).join('') + (f.length?'<button class="link" data-act="clearfiles">Remove</button>':''); } }
+async function sendThread(addr){
+  const t = threadsOf(addr)[0]?.querySelector('.thText'); if (!t) return;
+  const text = t.value.trim(), files = ui.files[addr]||[];
   if (!text && !files.length) return;
-  // Replying in the thread answers this agent's open question to me (clears it from Inbox).
-  const q = mine().filter(m=>m.from===addr).pop();
-  t.value=''; ui.drafts['t'+addr]=''; autosize(t);
+  const q = needs().filter(m=>m.from===addr).pop();
+  const clear = v=>{ for (const th of threadsOf(addr)){ const x=th.querySelector('.thText'); x.value=v; autosize(x); } ui.drafts['t'+addr]=v; };
+  clear('');
   try{
-    if (files.length){ delete ui.files[addr]; renderPend();
+    if (files.length){ delete ui.files[addr]; renderPend(addr);
       for (let i=0;i<files.length;i++){ await upload(addr, files[i], i===0?text:''); }
-      if (q) await api(BASE+'/api/read', {ids:[q.id]});
     } else {
       const r = await api(BASE+'/api/send', {to:addr, text, reply_to: q?.id || null});
       if (/^failed/.test(r.status)) toast(r.status); else if (/^queued/.test(r.status)) toast('Queued: that laptop is offline');
     }
     await refresh();
-  }catch(e){ t.value=text; ui.drafts['t'+addr]=text; toast(e.message); }
+  }catch(e){ clear(text); toast(e.message); }
 }
 function upload(to, file, text){
   return new Promise((ok, bad)=>{
@@ -1084,7 +1150,7 @@ async function sendNewTask(){
 
 // ============ actions (one delegated handler) ============
 document.addEventListener('click', async e=>{
-  const g = e.target.closest('[data-go]'); if (g){ if(wide()){ paneAddr=null; paneMounted=null; } go(g.dataset.go); return; }
+  const g = e.target.closest('[data-go]'); if (g){ go(g.dataset.go); return; }
   const el = e.target.closest('[data-act]');
   if (!el){ const row = e.target.closest('.agent[data-k]'); if(row) openThread(row.dataset.k);
     const aa = e.target.closest('.aa[data-k]'); if(aa && !e.target.closest('a')){ const id=aa.dataset.k; ui.open.has(id)?ui.open.delete(id):ui.open.add(id); aa.classList.toggle('open'); }
@@ -1097,23 +1163,27 @@ document.addEventListener('click', async e=>{
       const card = el.closest('[data-k]'), ta = card.querySelector('textarea'), text = ta.value.trim(); if(!text) return ta.focus();
       const m = M.get(id), src = origin(m) || m;
       el.disabled = true;
-      try{ await api(BASE+'/api/send', {to: src.from, text, reply_to: src.id}); if(src!==m) await api(BASE+'/api/read',{ids:[m.id]});
-        delete ui.drafts['q'+id]; m.read = true; dirty = true; render(); toast('Sent to '+local(src.from)); refresh(); }
+      try{ await api(BASE+'/api/send', {to: src.from, text, reply_to: src.id}); await api(BASE+'/api/resolve',{ids:[m.id]}); await api(BASE+'/api/read',{ids:[m.id]});
+        delete ui.drafts['q'+id]; m.read = true; m.resolved = true; dirty = true; render(); toast('Sent to '+local(src.from)); refresh(); }
       catch(err){ toast(err.message); } finally{ el.disabled=false; }
       break; }
-    case 'done': { const m=M.get(id); try{ await api(BASE+'/api/read', {ids:[id]}); m.read=true; dirty=true; render(); }catch(err){ toast(err.message); } break; }
+    case 'done': { const m=M.get(id); try{ await api(BASE+'/api/resolve', {ids:[id]}); await api(BASE+'/api/read', {ids:[id]}); m.resolved=true; m.read=true; dirty=true; render(); }catch(err){ toast(err.message); } break; }
     case 'handoff': {
       const m = M.get(id), src = origin(m) || m, h = el.dataset.h;
       const note = el.closest('[data-k]').querySelector('textarea').value.trim();
       try{ await api(BASE+'/api/send', {to:h, text: note || `Can you take this one from ${local(src.from)}?`, reply_to: src.id});
-        await api(BASE+'/api/read', {ids:[m.id]}); delete ui.drafts['q'+id]; m.read=true; dirty=true; render(); toast('Handed to '+title(h)); refresh(); }
+        await api(BASE+'/api/resolve', {ids:[m.id]}); await api(BASE+'/api/read', {ids:[m.id]}); delete ui.drafts['q'+id]; m.read=true; m.resolved=true; dirty=true; render(); toast('Handed to '+title(h)); refresh(); }
       catch(err){ toast(err.message); }
       break; }
     case 'others': ui.othersOpen = !ui.othersOpen; render(); break;
     case 'filter': ui.filter = el.dataset.f; render(); break;
-    case 'tsend': sendThread(); break;
-    case 'attach': { const p=$('filePick'); p.value=''; p.onchange=()=>{ const k=threadAddr(); ui.files[k]=(ui.files[k]||[]).concat([...p.files]); renderPend(); }; p.click(); break; }
-    case 'clearfiles': delete ui.files[threadAddr()]; renderPend(); break;
+    case 'tsend': sendThread(el.closest('.thread').dataset.addr); break;
+    case 'attach': { const k = el.closest('.thread').dataset.addr, p=$('filePick'); p.value=''; p.onchange=()=>{ ui.files[k]=(ui.files[k]||[]).concat([...p.files]); renderPend(k); }; p.click(); break; }
+    case 'clearfiles': { const k = el.closest('.thread').dataset.addr; delete ui.files[k]; renderPend(k); break; }
+    case 'pane-add': { const i = tileIndex(el); ui.panes.splice(i+1, 0, ''); ui.focus = i+1; savePanes(); render(); break; }
+    case 'pane-close': { const i = tileIndex(el); if (i < 0) break; ui.panes.splice(i, 1); ui.focus = Math.max(0, Math.min(ui.focus, ui.panes.length-1)); savePanes(); render(); break; }
+    case 'pane-fill': { const i = tileIndex(el), a = el.dataset.a, at = ui.panes.indexOf(a);
+      ui.panes[i] = a; if (at >= 0 && at !== i) ui.panes.splice(at, 1); ui.focus = ui.panes.indexOf(a); savePanes(); render(); break; }
     case 'stop': stopSheet(); break;
     case 'resume': try{ await api(BASE+'/api/pause', {paused:false}); toast('Resumed'); refresh(); }catch(err){ toast(err.message); } break;
     case 'account': accountSheet(); break;
@@ -1151,7 +1221,7 @@ async function loadOlder(addr){
   loadingOlder.add(addr);
   const have = addr ? msgs().filter(m=>m.from===addr || m.to===addr) : msgs();
   const before = have.length ? have[0].created_at : Date.now();
-  const box = addr ? [...document.querySelectorAll('#thMsgs')].find(b=>b.dataset.addr===addr) : null;
+  const box = addr ? threadsOf(addr)[0]?.querySelector('.thMsgs') : null;
   const prevH = box ? box.scrollHeight : 0, prevTop = box ? box.scrollTop : 0;
   try{
     const r = await api(`${BASE}/api/history?before=${before}&addr=${encodeURIComponent(addr)}`);
@@ -1166,15 +1236,110 @@ async function loadOlder(addr){
   finally{ loadingOlder.delete(addr); }
 }
 function openThread(addr){
-  if (wide()){ paneAddr = addr; render(); return; }
+  if (wide()){ openInPane(addr); render(); return; }
   go('thread', addr);
 }
+
+// ============ panes (wide screens): any number of chats side by side ============
+// ui.panes is the list of chats on screen ('' = an empty pane waiting for an agent). Drag an
+// agent from the list onto the panes: on a pane's left or right edge it opens beside it, in
+// the middle it takes that pane's place, on empty space it's added. Drag a pane by its title
+// bar to move it. + adds a pane, x closes one.
+function savePanes(){ localStorage.setItem('starling_panes', JSON.stringify(ui.panes)); }
+function openInPane(addr){
+  const at = ui.panes.indexOf(addr);
+  if (at >= 0){ ui.focus = at; return; }
+  const empty = ui.panes.indexOf('');
+  if (empty >= 0) ui.panes[empty] = addr;
+  else if (!ui.panes.length) ui.panes = [addr];
+  else ui.panes[Math.min(ui.focus, ui.panes.length-1)] = addr;
+  ui.focus = ui.panes.indexOf(addr); savePanes();
+}
+function gridShape(n){ if (n <= 3) return [n, 1]; const c = Math.ceil(Math.sqrt(n)); return [c, Math.ceil(n/c)]; }
+function renderPanes(){
+  const pane = $('pane');
+  if (!ui.panes.length){
+    if (pane._mode !== 'none'){ pane._mode = 'none'; pane.innerHTML = '<div class="empty">Choose an agent to see its conversation, or drag several here to see them side by side.</div>'; }
+    return;
+  }
+  let grid = pane.querySelector('.grid');
+  if (pane._mode !== 'grid' || !grid){ pane._mode = 'grid'; pane.innerHTML = '<div class="grid"></div><div class="drop"></div>'; grid = pane.querySelector('.grid'); }
+  const [c, r] = gridShape(ui.panes.length);
+  grid.style.gridTemplateColumns = `repeat(${c}, minmax(0,1fr))`; grid.style.gridTemplateRows = `repeat(${r}, minmax(0,1fr))`;
+  const old = new Map([...grid.children].map(t=>[t.dataset.key, t]));
+  ui.panes.forEach((addr, i)=>{
+    const key = addr || 'empty:'+i;
+    let t = old.get(key); old.delete(key);
+    if (!t){ t = document.createElement('div'); t.className = 'tile'; t.dataset.key = key;
+      if (addr) mountThread(t, addr); else t.classList.add('pick'); }
+    t.dataset.i = i;
+    t.classList.toggle('focus', ui.panes.length > 1 && i === ui.focus);
+    if (grid.children[i] !== t) grid.insertBefore(t, grid.children[i] || null);
+    if (addr) updateThread(t, addr); else pickTile(t);
+  });
+  for (const t of old.values()) t.remove();
+}
+function pickTile(t){
+  const h = `<div class="ph">Drag an agent here, or choose one:<div class="tacts"><button data-act="pane-close" aria-label="Close">${IC2.x}</button></div></div>` +
+    agents().map(a=>`<div class="agent" data-act="pane-fill" data-a="${esc(a.address)}"><span class="dot ${stateOf(a)[0]}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(a.device)}</div></div></div>`).join('');
+  if (t._h !== h){ t._h = h; t.innerHTML = h; }
+}
+function tileIndex(el){ const t = el?.closest('.tile'); return t ? +t.dataset.i : -1; }
+// Where a drop lands: [index, 'before' | 'after' | 'replace'], or [length, 'after'] on empty space.
+function dropTarget(e){
+  const t = e.target.closest && e.target.closest('#pane .tile');
+  if (!t) return [ui.panes.length, 'end', null];
+  const r = t.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+  return [+t.dataset.i, x < .28 ? 'before' : x > .72 ? 'after' : 'replace', r];
+}
+function showDrop(e){
+  const box = $('pane').querySelector('.drop'); if (!box) return;
+  const [, where, r] = dropTarget(e), p = $('pane').getBoundingClientRect();
+  if (!r){ box.style.display = 'none'; return; }
+  const w = where==='replace' ? r.width : r.width * .5, left = where==='after' ? r.left + r.width*.5 : r.left;
+  Object.assign(box.style, {display:'block', left:(left-p.left)+'px', top:(r.top-p.top)+'px', width:w+'px', height:r.height+'px'});
+}
+let dragTile = -1;
+document.addEventListener('dragstart', e=>{
+  const row = e.target.closest && e.target.closest('.agent[data-k]');
+  if (row && row.dataset.k.includes('@')){ e.dataTransfer.setData('text/plain', row.dataset.k); e.dataTransfer.effectAllowed = 'copyMove'; dragTile = -1; return; }
+  const th = e.target.closest && e.target.closest('#pane .tile .th');
+  if (th){ dragTile = tileIndex(th); e.dataTransfer.setData('text/plain', 'tile:'+dragTile); e.dataTransfer.effectAllowed = 'move'; }
+});
+document.addEventListener('dragend', ()=>{ dragTile = -1; $('pane').classList.remove('dragging'); const b=$('pane').querySelector('.drop'); if (b) b.style.display='none'; });
+$('pane').addEventListener('dragover', e=>{
+  if ([...(e.dataTransfer?.types||[])].includes('Files')) return; // files: the chat itself handles those
+  e.preventDefault(); $('pane').classList.add('dragging'); showDrop(e);
+});
+$('pane').addEventListener('dragleave', e=>{ if (!$('pane').contains(e.relatedTarget)){ $('pane').classList.remove('dragging'); const b=$('pane').querySelector('.drop'); if (b) b.style.display='none'; } });
+$('pane').addEventListener('drop', e=>{
+  if ([...(e.dataTransfer?.types||[])].includes('Files')) return;
+  e.preventDefault(); $('pane').classList.remove('dragging'); const b=$('pane').querySelector('.drop'); if (b) b.style.display='none';
+  const data = e.dataTransfer.getData('text/plain'); if (!data) return;
+  let [i, where] = dropTarget(e);
+  const P = ui.panes.slice();
+  let item;
+  if (data.startsWith('tile:')){
+    const from = +data.slice(5); if (from < 0 || from >= P.length || from === i) return;
+    if (where === 'replace'){ [P[from], P[i]] = [P[i], P[from]]; ui.panes = P; ui.focus = i; savePanes(); render(); return; }
+    item = P.splice(from, 1)[0]; if (from < i) i--;
+  } else {
+    item = data; const at = P.indexOf(item);
+    if (where === 'replace'){ if (at >= 0) P[at] = P[i]; P[i] = item; ui.panes = P; ui.focus = i; savePanes(); render(); return; }
+    if (at >= 0){ P.splice(at, 1); if (at < i) i--; }
+  }
+  const pos = where === 'before' ? i : where === 'after' ? i + 1 : P.length;
+  P.splice(Math.max(0, Math.min(pos, P.length)), 0, item);
+  ui.panes = P; ui.focus = P.indexOf(item); savePanes(); render();
+});
+// A click inside a pane makes it the one the agent list opens into.
+$('pane').addEventListener('pointerdown', e=>{ const i = tileIndex(e.target); if (i >= 0 && i !== ui.focus){ ui.focus = i; document.querySelectorAll('#pane .tile').forEach(t=>t.classList.toggle('focus', ui.panes.length>1 && +t.dataset.i===i)); } });
 
 // ============ boot ============
 async function boot(){
   // One-time sign-in link: the code is in the fragment (never sent to the server); remove it at once.
   const m = location.hash.match(/^#signin=([0-9a-f]+)(?:&d=([\w-]+))?$/);
-  if (m){ history.replaceState(null, '', location.pathname + '#/inbox');
+  if (m){ history.replaceState(null, '', location.pathname + '#/agents');
     if (m[2]) localStorage.setItem(DEV_KEY, m[2]); // the laptop that made this one-time code
     try{ const r = await api(BASE+'/api/login', {code: m[1]}); if(r.device) localStorage.setItem(DEV_KEY, r.device); }catch(e){ toast(e.message); } }
   devCookie();
