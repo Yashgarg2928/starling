@@ -424,6 +424,23 @@ impl Daemon {
         }
     }
 
+    /// Forget which processes belonged to this agent (it moved to another chat).
+    pub fn unlink_agent_pids(&self, agent: &str) {
+        let mut m = self.pid_links.lock().unwrap();
+        for e in m.values_mut() {
+            if e.0.as_deref() == Some(agent) {
+                e.0 = None;
+            }
+        }
+    }
+
+    /// The agent whose chat this chat was forked from, if any.
+    pub async fn fork_parent(&self, session: &str) -> Option<String> {
+        let s = session.to_string();
+        let parents = tokio::task::spawn_blocking(move || crate::work::parent_sessions(&s)).await.ok()?;
+        parents.iter().find_map(|p| self.store.agent_by_session(p).ok().flatten()).map(|a| a.name)
+    }
+
     /// The first agent and session linked to any of these process ids (nearest first).
     pub fn resolve_pids(&self, pids: &[u32]) -> (Option<String>, Option<String>) {
         let m = self.pid_links.lock().unwrap();

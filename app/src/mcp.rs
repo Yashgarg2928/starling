@@ -20,9 +20,10 @@ type Me = Arc<Mutex<Option<String>>>;
 pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
     let me: Me = Arc::new(Mutex::new(agent.clone()));
     let fixed = agent.is_some();
+    let mut kin = None;
     if !fixed {
         // Resumed chat: pick up the agent it was, if any (quietly; the daemon may be down).
-        try_attach(&paths, &me).await;
+        kin = try_attach(&paths, &me).await;
     }
     heartbeat_loop(paths.clone(), me.clone(), fixed);
     let team = match Client::owner(&paths).await {
@@ -43,7 +44,7 @@ pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
                 "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "starling", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": instructions(me.lock().unwrap().clone(), fixed, team),
+                "instructions": instructions(me.lock().unwrap().clone(), fixed, team, kin.as_ref()),
             }))),
             "ping" => Some(Ok(json!({}))),
             "tools/list" => Some(Ok(json!({"tools": tools()}))),
@@ -72,9 +73,10 @@ pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn instructions(agent: Option<String>, fixed: bool, team: bool) -> String {
+fn instructions(agent: Option<String>, fixed: bool, team: bool, kin: Option<&Kin>) -> String {
     let who = match (&agent, fixed) {
         (Some(a), _) => format!("This chat is the agent '{a}' in the user's Starling mesh."),
+        (None, _) if kin.is_some() => kin.map(kin_text).unwrap_or_default(),
         (None, _) => "This chat is not on the user's Starling mesh yet. When the user asks you to join or connect to Starling \
             (e.g. \"join Starling as api\"), call the join tool with that name (or a short lowercase name for this chat's \
             job if they gave none) and a one-line description. Each chat joins as its own agent, even several in one folder. \
@@ -158,17 +160,61 @@ pub fn env_session() -> Option<String> {
     std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|s| !s.is_empty())
 }
 
-async fn try_attach(paths: &Paths, me: &Me) {
-    if me.lock().unwrap().is_some() {
-        return;
+/// How this chat relates to an agent it isn't attached to.
+#[derive(Clone)]
+enum Kin {
+    /// This chat is a copy (fork) of the agent's chat.
+    Fork(String),
+    /// This chat was the agent, which then moved to another chat.
+    Left(String),
+}
+
+fn kin_text(k: &Kin) -> String {
+    match k {
+        Kin::Fork(f) => format!(
+            "This chat is a copy (fork) of the chat that is the Starling agent '{f}' and isn't on Starling itself. If the user wants to \
+             carry on as '{f}' here, call join with name '{f}': the agent moves to this chat and the old chat stops getting its messages."
+        ),
+        Kin::Left(f) => format!(
+            "This chat used to be the Starling agent '{f}', but '{f}' moved to another chat, so this one no longer speaks for it. If the \
+             user wants '{f}' back here, call join with name '{f}' and move=true; to be a different agent, join with a new name."
+        ),
     }
-    let Ok(mut c) = Client::owner(paths).await else { return };
-    let Ok(r) = c.call("session_resolve", json!({"pids": claude_ancestors(), "session": env_session()})).await else { return };
+}
+
+/// Attach this chat to its agent if it has one. Otherwise, the agent this chat was forked
+/// from or used to be, if any.
+async fn try_attach(paths: &Paths, me: &Me) -> Option<Kin> {
+    if me.lock().unwrap().is_some() {
+        return None;
+    }
+    let mut c = Client::owner(paths).await.ok()?;
+    let r = c.call("session_resolve", json!({"pids": claude_ancestors(), "session": env_session()})).await.ok()?;
     if let Some(a) = r["agent"].as_str()
         && paths.agent_token(a).exists()
     {
         *me.lock().unwrap() = Some(a.to_string());
+        return None;
     }
+    if let Some(a) = r["left"].as_str() {
+        return Some(Kin::Left(a.to_string()));
+    }
+    r["fork_of"].as_str().map(|a| Kin::Fork(a.to_string()))
+}
+
+/// The agent moved to another chat since this one attached: detach (true).
+async fn check_moved(paths: &Paths, me: &Me, agent: &str) -> bool {
+    let Ok(mut c) = Client::agent(paths, agent).await else { return false };
+    let moved = c
+        .call("whoami", json!({"session": env_session(), "pids": claude_ancestors()}))
+        .await
+        .ok()
+        .and_then(|r| r["moved"].as_bool())
+        .unwrap_or(false);
+    if moved {
+        *me.lock().unwrap() = None;
+    }
+    moved
 }
 
 /// While a chat is attached, tell the daemon every 30 s that it's open.
@@ -183,7 +229,11 @@ fn heartbeat_loop(paths: Paths, me: Me, fixed: bool) {
             if let Some(a) = agent
                 && let Ok(mut c) = Client::agent(&paths, &a).await
             {
-                let _ = c.call("heartbeat", json!({"pids": pids})).await;
+                // The agent moved to another chat: this one stops speaking for it.
+                let r = c.call("heartbeat", json!({"pids": pids, "session": env_session()})).await;
+                if !fixed && r.ok().and_then(|r| r["moved"].as_bool()) == Some(true) {
+                    *me.lock().unwrap() = None;
+                }
             }
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         }
@@ -192,10 +242,11 @@ fn heartbeat_loop(paths: Paths, me: Me, fixed: bool) {
 
 fn tools() -> Value {
     json!([
-        {"name": "join", "description": "Join the user's Starling mesh as your own agent (only when the user asks). Each chat is a separate agent, even several in one folder. Re-joining with the same name re-attaches a chat to that agent.",
+        {"name": "join", "description": "Join the user's Starling mesh as your own agent (only when the user asks). Each chat is a separate agent, even several in one folder. Joining with an existing agent's name attaches this chat to that agent: from a fork of its chat, or with move=true, the agent moves here (its messages and wake-ups follow; the old chat is detached).",
          "inputSchema": {"type": "object", "properties": {
             "name": {"type": "string", "description": "Short lowercase name, letters/digits/-/_ (e.g. api, web, docs-writer)"},
-            "description": {"type": "string", "description": "One line: what this agent works on"}},
+            "description": {"type": "string", "description": "One line: what this agent works on"},
+            "move": {"type": "boolean", "description": "Move this agent here from another open chat (e.g. the user started a new chat to carry on). A fork of the agent's chat moves without it."}},
           "required": ["name"]}},
         {"name": "leave", "description": "Detach this chat from its Starling agent. With remove=true the agent is deleted from the mesh.",
          "inputSchema": {"type": "object", "properties": {"remove": {"type": "boolean", "default": false}}}},
@@ -259,6 +310,7 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
                 "name": agent_name, "dir": dir.display().to_string(),
                 "description": args["description"].as_str().unwrap_or(""),
                 "session": env_session(), "pids": claude_ancestors(),
+                "move": args["move"].as_bool().unwrap_or(false),
             }))
             .await?;
         let n = r["name"].as_str().unwrap_or(agent_name).to_string();
@@ -267,22 +319,51 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
         let _ = ac.call("heartbeat", json!({"pids": claude_ancestors()})).await;
         let unread = ac.call("inbox", json!({"unread_only": true, "mark_read": false, "limit": 1})).await.ok();
         let waiting = unread.and_then(|u| u["unread_left"].as_i64()).unwrap_or(0);
+        let mut catch_up = String::new();
+        if let Some(cu) = r.get("catch_up").filter(|v| !v.is_null()) {
+            let act = cu["activity"].as_str().unwrap_or("");
+            if !act.is_empty() {
+                catch_up.push_str(&format!("\nWhat it was doing: {act}"));
+            }
+            let plan: Vec<&str> = cu["plan"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+            if !plan.is_empty() {
+                catch_up.push_str(&format!("\nIts plan in the other chat:\n  {}", plan.join("\n  ")));
+            }
+            let recent: Vec<&str> = cu["recent_messages"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+            if !recent.is_empty() {
+                catch_up.push_str(&format!("\nIts latest Starling messages (oldest first):\n  {}", recent.join("\n  ")));
+            }
+        }
         return Ok(format!(
             "{} You are {} (folder {}). Humans and agents can now message you; new messages appear in this chat on their own. \
-             Tell the user they can talk to you from the Starling console.{}",
-            if r["created"].as_bool() == Some(true) { "Joined Starling as a new agent." } else { "Re-attached to your existing Starling agent." },
+             Tell the user they can talk to you from the Starling console.{}{}",
+            if r["created"].as_bool() == Some(true) {
+                "Joined Starling as a new agent."
+            } else if r["moved"].as_bool() == Some(true) {
+                "Moved your Starling agent to this chat: the other chat no longer gets its messages, and wake-ups now resume this chat."
+            } else {
+                "Re-attached to your existing Starling agent."
+            },
             r["address"].as_str().unwrap_or(""),
             r["dir"].as_str().unwrap_or(""),
-            if waiting > 0 { format!(" You have {waiting} unread message(s): call inbox.") } else { String::new() }
+            if waiting > 0 { format!(" You have {waiting} unread message(s): call inbox.") } else { String::new() },
+            catch_up
         ));
     }
-    if !fixed {
-        try_attach(paths, me).await;
-    }
+    let kin = if fixed { None } else { try_attach(paths, me).await };
     let agent = me.lock().unwrap().clone();
+    if let Some(a) = &agent
+        && !fixed
+        && check_moved(paths, me, a).await
+    {
+        bail!("{}", kin_text(&Kin::Left(a.clone())));
+    }
     let Some(agent) = agent else {
         if name == "list_agents" {
             return Ok(pretty(&Client::owner(paths).await?.call("list_agents", json!({})).await?));
+        }
+        if let Some(k) = kin {
+            bail!("{}", kin_text(&k));
         }
         bail!("this chat hasn't joined Starling yet: call join first (only if the user wants this chat on Starling)");
     };

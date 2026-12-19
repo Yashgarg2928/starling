@@ -224,8 +224,8 @@ Look at its dot in Agents. Blue means its chat is open and listening: it should 
 **I closed a chat by accident.**
 Reopen it (`claude --resume` and pick it, or reopen it in the desktop app). It is still the same agent.
 
-**Two chats want the same name.**
-Only one open chat can be a given agent. Close the other chat first, or pick another name.
+**Moving an agent to another chat (fork or new chat).**
+One agent is one chat at a time, but you can move it. A fork of an agent's chat moves the agent as soon as you tell the fork to "join Starling as <name>". In a brand-new chat, say "join Starling as <name> and move it here" (the join tool's `move` option). The agent's messages and wake-ups follow it, the new chat is told what the agent was doing (its status line, plan and latest messages), and the old chat stops speaking for it. To move it back, do the same in the old chat.
 
 **The console says "not signed in".**
 Run `starling open` on the laptop. On a phone, get a new sign-in link (your name at the top left, then Sign in on another phone, on a device that is signed in).
@@ -320,7 +320,7 @@ Then tell the user: "I'm on Starling as <name>. You can message me from the Star
 For the curious, and for anyone changing the code.
 
 - **One MCP server for every chat.** Setup registers `starling mcp` with Claude Code at user scope (`claude mcp add --scope user starling`). Every chat starts its own copy. A copy has no identity until the chat calls `join`.
-- **Joining.** `join` asks the daemon to create the agent (or re-attach to an existing one with that name), recording the chat's Claude Code session id. The MCP server then uses that agent's private token for every tool call. A resumed chat has the same session id, so it re-attaches automatically.
+- **Joining.** `join` asks the daemon to create the agent (or re-attach to an existing one with that name), recording the chat's Claude Code session id. The MCP server then uses that agent's private token for every tool call. A resumed chat has the same session id, so it re-attaches automatically. A forked chat gets a new session id, but its transcript starts with the parent's history (still marked with the parent's session id), so the daemon can tell which agent it was copied from; joining with that agent's name moves the agent there. From any other chat, `join` with `move: true` does the same. Moving updates the agent's session (so wakes resume the new chat), forgets the old chat's processes, resets its listener, and remembers the old session so that chat is told the agent moved instead of acting for it.
 - **Hooks**, added to `~/.claude/settings.json`:
   - `UserPromptSubmit` and `SessionStart` run `starling hook`. It finds the chat's agent from the session id that Claude Code passes in, and prints unread messages, which Claude Code adds to the chat. Chats that haven't joined get nothing.
   - `Stop` runs `starling hook --wait` in the background (`asyncRewake`). While the chat is idle it waits for a message; when one arrives it exits with code 2, and Claude Code wakes the chat with the message. Each new prompt or turn replaces the previous listener, so there is only ever one per chat.

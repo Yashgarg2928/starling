@@ -90,6 +90,26 @@ pub fn find_transcript(session: &str) -> Option<PathBuf> {
     None
 }
 
+/// The chats this chat was copied from: a forked chat's transcript starts with the parent's
+/// history, still marked with the parent's session id.
+pub fn parent_sessions(session: &str) -> Vec<String> {
+    let Some(p) = find_transcript(session) else { return vec![] };
+    let Ok(f) = std::fs::File::open(&p) else { return vec![] };
+    let mut buf = Vec::new();
+    if f.take(400_000).read_to_end(&mut buf).is_err() {
+        return vec![];
+    }
+    let s = String::from_utf8_lossy(&buf);
+    let mut out: Vec<String> = Vec::new();
+    for part in s.split("\"sessionId\":\"").skip(1) {
+        let id: String = part.chars().take_while(|c| c.is_ascii_hexdigit() || *c == '-').collect();
+        if id.len() == 36 && id != session && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }

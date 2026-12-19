@@ -139,6 +139,14 @@ fn owner_only(c: &Caller) -> Result<()> {
     }
 }
 
+/// The calling chat (its session id in `session`) is an older chat this agent moved away from.
+fn moved_away(d: &Daemon, agent: &str, p: &Value) -> Result<bool> {
+    // The chat's session id, or the one its hooks reported for these processes.
+    let pids: Vec<u32> = p.get("pids").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u32).collect()).unwrap_or_default();
+    let Some(sid) = s(p, "session").filter(|x| !x.is_empty()).or_else(|| d.resolve_pids(&pids).1) else { return Ok(false) };
+    Ok(d.store.agent(agent)?.and_then(|a| a.claude_session).is_some_and(|cur| cur != sid))
+}
+
 /// A sent message's status for the sender.
 fn status_of(m: &crate::store::StoredMsg) -> String {
     if m.delivered {
@@ -190,6 +198,9 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
     Ok(match method {
         "heartbeat" => {
             let Caller::Agent(a) = caller else { bail!("only agents send heartbeats") };
+            if moved_away(d, a, p)? {
+                return Ok(json!({"moved": true}));
+            }
             d.heartbeat(a);
             if let Some(pids) = p.get("pids").and_then(|v| v.as_array()) {
                 d.link_pids(pids.iter().filter_map(|v| v.as_u64()).map(|v| v as u32), Some(a), None);
@@ -208,6 +219,7 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             }
         }
         "whoami" => json!({
+            "moved": if let Caller::Agent(a) = caller { moved_away(d, a, p)? } else { false },
             "address": my_addr, "device": d.name, "device_id": d.id().to_string(),
             "human": if is_human { Some(&who) } else { None },
             "owner": matches!(caller, Caller::Owner),
@@ -569,11 +581,33 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let session = s(p, "session").filter(|x| !x.is_empty());
             let desc = s(p, "description").unwrap_or_default();
             let created;
+            let mut moved_from: Option<String> = None;
             let a = match d.store.agent(&name)? {
                 Some(a) => {
                     let other_chat = a.claude_session.is_some() && a.claude_session != session;
-                    if d.session_open(&name) && (other_chat || session.is_none()) {
-                        bail!("{name} is already in use by another open chat. Pick another name, or close that chat first.");
+                    // Moving an agent to this chat: asked for (move=true), or this chat is a
+                    // fork of the agent's chat (carrying on in a copy is the usual reason to fork).
+                    let forked = match &session {
+                        Some(sid) if other_chat => d.fork_parent(sid).await.as_deref() == Some(name.as_str()),
+                        _ => false,
+                    };
+                    let moving = other_chat && (forked || p.get("move").and_then(|v| v.as_bool()).unwrap_or(false));
+                    if d.session_open(&name) && (other_chat || session.is_none()) && !moving {
+                        bail!(
+                            "{name} is attached to another open chat. If the user wants this chat to carry on as {name}, call join again \
+                             with move=true: {name} moves here and the other chat stops getting its messages. Otherwise pick another name."
+                        );
+                    }
+                    if other_chat {
+                        moved_from = a.claude_session.clone();
+                        if let Some(old) = &moved_from {
+                            d.store.set(&format!("left:{old}"), &name)?;
+                        }
+                        // The old chat's processes, listener and hooks no longer speak for this agent.
+                        d.unlink_agent_pids(&name);
+                        d.set_listener(&name, &crate::paths::new_token());
+                        d.forget_online(&name);
+                        tracing::info!("agent {name} moved to another chat{}", if forked { " (a fork of its chat)" } else { "" });
                     }
                     created = false;
                     a
@@ -597,7 +631,26 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 d.link_pids(pids.iter().filter_map(|v| v.as_u64()).map(|v| v as u32), Some(&name), None);
             }
             d.push_directory().await;
-            json!({"name": name, "address": format!("{name}@{}", d.name), "token": a.token, "dir": a.dir, "created": created})
+            // Landing in another chat: what this agent was doing, so it can carry on.
+            let catch_up = match &moved_from {
+                Some(old) => {
+                    let addr = format!("{name}@{}", d.name);
+                    let (o, n2) = (old.clone(), addr.clone());
+                    let snap = tokio::task::spawn_blocking(move || crate::work::snapshot(&n2, &o)).await.ok();
+                    let plan: Vec<String> = snap.map(|s| s.plan.iter().map(|x| format!("[{}] {}", x.status, x.text)).collect()).unwrap_or_default();
+                    let recent: Vec<String> = d
+                        .store
+                        .find_msgs(&[addr], None, None, 8)?
+                        .iter()
+                        .map(|m| format!("{} -> {}: {}", m.env.from, m.env.to, m.env.body.chars().take(200).collect::<String>()))
+                        .collect();
+                    let activity = d.store.agent(&name)?.map(|a| a.activity).unwrap_or_default();
+                    Some(json!({"activity": activity, "plan": plan, "recent_messages": recent}))
+                }
+                None => None,
+            };
+            json!({"name": name, "address": format!("{name}@{}", d.name), "token": a.token, "dir": a.dir, "created": created,
+                   "moved": moved_from.is_some(), "catch_up": catch_up})
         }
         // Which agent / Claude session do these processes belong to? Used by `starling hook`
         // and `starling mcp` to find each other (they share the Claude Code process).
@@ -620,7 +673,16 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             {
                 d.store.set_agent_session(a, Some(sid))?;
             }
-            json!({"agent": agent, "session": session})
+            let fork_of = match (&agent, &session) {
+                (None, Some(sid)) => d.fork_parent(sid).await,
+                _ => None,
+            };
+            // An agent that used to be this chat and moved to another one.
+            let left = match (&agent, &session) {
+                (None, Some(sid)) => d.store.get(&format!("left:{sid}"))?.filter(|n| d.store.agent(n).ok().flatten().is_some()),
+                _ => None,
+            };
+            json!({"agent": agent, "session": session, "fork_of": fork_of, "left": left})
         }
         "agent_set" => {
             owner_only(caller)?;
