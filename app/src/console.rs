@@ -63,6 +63,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/pause", post(pause))
         .route("/api/read", post(read))
         .route("/api/central", post(central))
+        .route("/api/history", get(history))
         .route("/api/signin-qr", post(signin_qr))
         .route("/api/upload", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/api/file", get(file))
@@ -205,8 +206,10 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
     let mut msgs = if q.since > 0 {
         d.store.changed_since(q.since, 2000).map_err(err)?
     } else {
-        // Full load: the recent traffic, plus anything still unread by any human.
-        let mut v = d.store.recent(800).map_err(err)?;
+        // Full load: the recent traffic (older pages come from /api/history as the person
+        // scrolls back), plus anything still unread by any human. Kept small: on a phone it all
+        // travels through the relay before anything shows.
+        let mut v = d.store.recent(150).map_err(err)?;
         for h in d.human_names() {
             v.extend(d.store.human_inbox(&h, true, 200).map_err(err)?);
         }
@@ -243,6 +246,24 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         "cursor": cursor,
         "full": q.since == 0,
     })))
+}
+
+#[derive(Deserialize)]
+struct HistoryQ {
+    /// Messages created before this time (ms).
+    before: i64,
+    /// Only this agent's conversation (agent@device); all traffic if empty.
+    #[serde(default)]
+    addr: String,
+}
+
+/// Older messages, a page at a time, for scrolling back in a conversation or in Activity.
+async fn history(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<HistoryQ>) -> ApiResult {
+    check(&d, &method, &headers)?;
+    const PAGE: usize = 100;
+    let addr = Some(q.addr.as_str()).filter(|a| !a.is_empty());
+    let msgs = d.store.older(q.before, addr, PAGE).map_err(err)?;
+    Ok(Json(json!({"messages": msgs, "more": msgs.len() == PAGE})))
 }
 
 #[derive(Deserialize)]
@@ -647,6 +668,8 @@ async fn push_test(State(d): State<Arc<Daemon>>, method: Method, headers: Header
         hops: 0,
         trust: "agent".into(),
         created_at: now_ms(),
+        auto: false,
+        end: false,
     };
     let n = d.push_to_human(&me, &env, Some("Notifications work. You'll get one when an agent needs you.")).await.map_err(err)?;
     Ok(Json(json!({"sent": n})))

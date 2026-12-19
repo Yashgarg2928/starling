@@ -255,6 +255,13 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             };
             json!({"id": m.env.id, "to": m.env.to, "status": status})
         }
+        "history" | "search_history" | "read_message" => central_history(d, caller, &my_addr, method, p)?,
+        "end_thread" => {
+            let Caller::Agent(a) = caller else { bail!("only agents end conversations") };
+            let id = s(p, "reply_to").or_else(|| s(p, "id")).ok_or_else(|| anyhow!("give reply_to: the id of the last message"))?;
+            let m = d.end_thread(a, &id, &s(p, "note").unwrap_or_default()).await?;
+            json!({"closed": id, "note_id": m.env.id, "status": "closed: later replies in this conversation won't wake you. Don't send anything else to end it."})
+        }
         "inbox" => {
             let unread_only = p.get("unread_only").and_then(|v| v.as_bool()).unwrap_or(true);
             let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(20).min(200) as usize;
@@ -528,8 +535,11 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         "config_set" => {
             owner_only(caller)?;
             let k = s(p, "key").ok_or_else(|| anyhow!("missing key"))?;
-            if !["ntfy_url", "console_bind", "port", "claude_path", "laptop_human", "max_hops"].contains(&k.as_str()) {
-                bail!("unknown setting {k}: use ntfy_url, console_bind, port or max_hops");
+            if !["ntfy_url", "console_bind", "port", "claude_path", "laptop_human", "max_hops", "central_history"].contains(&k.as_str()) {
+                bail!("unknown setting {k}: use ntfy_url, console_bind, port, max_hops or central_history");
+            }
+            if k == "central_history" && s(p, "value").is_some_and(|v| !["own", "full"].contains(&v.trim())) {
+                bail!("central_history is own (default: leaves out messages to or from other humans) or full (everything the console shows)");
             }
             if k == "max_hops"
                 && s(p, "value").is_some_and(|v| v.trim() != "off" && v.trim().parse::<u16>().is_err())
@@ -548,6 +558,111 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         }
         other => bail!("unknown method {other}"),
     })
+}
+
+/// Read-only message history for a human's central AI (checked on every call). By default
+/// (`central_history own`) messages to or from other humans are left out; `full` shows
+/// everything this laptop's console shows. Every read is logged.
+fn central_history(d: &Daemon, caller: &Caller, my_addr: &str, method: &str, p: &Value) -> Result<Value> {
+    let Caller::Agent(a) = caller else { bail!("only agents use the history tools (humans have the console)") };
+    let mine = d.central_for(my_addr);
+    if mine.is_empty() {
+        bail!("only a human's central AI can read the message history, and no human has chosen you");
+    }
+    let full = d.store.get("central_history")?.as_deref() == Some("full");
+    let humans = d.human_names();
+    let visible = |m: &crate::store::StoredMsg| {
+        full || ![&m.env.from, &m.env.to].iter().any(|x| {
+            let n = split_addr(x).0;
+            n != DEFAULT_HUMAN && humans.iter().any(|h| h == n) && !mine.iter().any(|h| h == n)
+        })
+    };
+    tracing::info!("central history: {a} called {method} {p}");
+    let num = |k: &str, def: u64, max: u64| p.get(k).and_then(|v| v.as_u64()).unwrap_or(def).clamp(1, max) as usize;
+    let party = |v: &str| -> String {
+        let v = v.trim();
+        // A human is the bare name (any laptop); an agent without @ is on this laptop.
+        if v.contains('@') || humans.iter().any(|h| h == v) { v.to_string() } else { format!("{v}@{}", d.name) }
+    };
+    if method == "read_message" {
+        let id = s(p, "id").ok_or_else(|| anyhow!("give the message id"))?;
+        let m = d.store.get_msg(&id)?.filter(|m| visible(m)).ok_or_else(|| anyhow!("no message {id} that you can read"))?;
+        return Ok(json!({"message": brief(&m, usize::MAX)}));
+    }
+    let limit = num("limit", 30, 200);
+    let mut parties: Vec<String> = Vec::new();
+    if let Some(w) = s(p, "with").filter(|w| !w.trim().is_empty()) {
+        parties.push(party(&w));
+    }
+    match p.get("between") {
+        Some(Value::Array(v)) => parties.extend(v.iter().filter_map(|x| x.as_str()).map(party)),
+        Some(Value::String(v)) => parties.extend(v.split(',').filter(|x| !x.trim().is_empty()).map(party)),
+        _ => {}
+    }
+    let before = match p.get("before") {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(ms)) if ms.parse::<i64>().is_ok() => ms.parse().ok(),
+        Some(Value::String(id)) if !id.is_empty() => Some(d.store.get_msg(id)?.ok_or_else(|| anyhow!("no message {id}"))?.env.created_at),
+        _ => None,
+    };
+    let text = if method == "search_history" {
+        let q = s(p, "query").filter(|q| !q.trim().is_empty()).ok_or_else(|| anyhow!("give a query"))?;
+        Some(q)
+    } else {
+        None
+    };
+    let mut got: Vec<crate::store::StoredMsg> = Vec::new();
+    let mut cursor = before;
+    // Skip what this central AI may not see, a page at a time.
+    for _ in 0..10 {
+        let page = d.store.find_msgs(&parties, cursor, text.as_deref(), limit * 2)?;
+        let n = page.len();
+        cursor = page.last().map(|m| m.env.created_at);
+        got.extend(page.into_iter().filter(|m| visible(m)));
+        if got.len() > limit || n < limit * 2 {
+            break;
+        }
+    }
+    let more = got.len() > limit;
+    got.truncate(limit);
+    got.reverse();
+    let oldest = got.first().map(|m| m.env.id.clone());
+    Ok(json!({
+        "messages": got.iter().map(|m| brief(m, 1500)).collect::<Vec<_>>(),
+        "more": more,
+        "next": if more { json!({"before": oldest}) } else { Value::Null },
+        "scope": if full { "full" } else { "own: messages to or from other humans are left out" },
+    }))
+}
+
+fn brief(m: &crate::store::StoredMsg, cut: usize) -> Value {
+    let e = &m.env;
+    let mut body: String = e.body.chars().take(cut).collect();
+    if body.len() < e.body.len() {
+        body.push_str("…(cut: read_message for all of it)");
+    }
+    json!({
+        "id": e.id, "from": e.from, "to": e.to, "at": utc(e.created_at), "body": body,
+        "reply_to": e.reply_to, "auto": e.auto, "closed": e.end, "trust": e.trust,
+        "files": e.attachments.iter().map(|a| json!({"name": a.name, "size": a.size, "path": a.local_path})).collect::<Vec<_>>(),
+    })
+}
+
+/// Unix ms as "YYYY-MM-DD HH:MM UTC".
+fn utc(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02} UTC", rem / 3600, rem % 3600 / 60)
 }
 
 fn relay_status(d: &Daemon) -> Value {
@@ -652,7 +767,10 @@ async fn wait_for(
             Some(h) => d.store.human_inbox(h, true, 20)?,
             None => d.store.inbox(addr, true, 20)?,
         };
-        if !msgs.is_empty() {
+        // An idle chat's listener (the hook) only wakes for messages that should wake it; the
+        // rest (closing notes, auto-answers to auto-answers) wait in the inbox for the next one.
+        let wakes = listener.is_none() || msgs.iter().any(|m| d.should_wake(&m.env));
+        if !msgs.is_empty() && wakes {
             return Ok(msgs);
         }
         tokio::select! {
@@ -737,4 +855,14 @@ async fn open_local(paths: &Paths) -> Result<Box<dyn Io>> {
         }
     }
     bail!("the daemon's pipe stayed busy")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn utc_dates() {
+        assert_eq!(super::utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(super::utc(1_766_102_400_000 + 3_723_000), "2025-12-19 01:02 UTC");
+        assert_eq!(super::utc(951_782_400_000), "2000-02-29 00:00 UTC");
+    }
 }

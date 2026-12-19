@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 4;
+pub const CONSOLE_REV: u32 = 6;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -55,6 +55,17 @@ pub struct Envelope {
     pub trust: String,
     /// Unix millis.
     pub created_at: i64,
+    /// Sent automatically (a woken agent's final answer), not with the send tool.
+    /// Set by the sending daemon, never by the agent.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto: bool,
+    /// The sender closed this conversation (end_thread): delivered without waking anyone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub end: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -225,7 +236,7 @@ pub fn now_ms() -> i64 {
 /// Format a message for an agent: clearly labelled as data from someone else.
 pub fn format_for_agent(env: &Envelope) -> String {
     let mut s = format!(
-        "<starling-message id=\"{}\" from=\"{}\" to=\"{}\" trust=\"{}\"{}>\n{}\n",
+        "<starling-message id=\"{}\" from=\"{}\" to=\"{}\" trust=\"{}\"{}{}>\n{}\n",
         env.id,
         env.from,
         env.to,
@@ -234,6 +245,7 @@ pub fn format_for_agent(env: &Envelope) -> String {
             .as_ref()
             .map(|r| format!(" reply_to=\"{r}\""))
             .unwrap_or_default(),
+        if env.end { " ended=\"true\"" } else if env.auto { " auto=\"true\"" } else { "" },
         env.body
     );
     for a in &env.attachments {

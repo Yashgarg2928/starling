@@ -221,6 +221,23 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"description": {"type": "string"}}, "required": ["description"]}},
         {"name": "set_activity", "description": "Tell the humans what you are doing right now, in one short line (e.g. 'Running the test suite for the pagination change'). Shown next to your name in the console. Set it to '' when idle.",
          "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
+        {"name": "end_thread", "description": "End a conversation with another agent when it's finished (instead of sending 'no reply needed' or thanks). Later replies in it are delivered to your inbox but don't wake you, your automatic final answer isn't sent, and the other agent gets a short closing note that doesn't wake them. A human's message, or a new conversation, still reaches you as usual.",
+         "inputSchema": {"type": "object", "properties": {
+            "reply_to": {"type": "string", "description": "Id of the last message in the conversation"},
+            "note": {"type": "string", "description": "Optional short closing note for the other agent"}},
+          "required": ["reply_to"]}},
+        {"name": "history", "description": "Read-only, for a human's central AI only: past Starling messages, oldest first. Filter by who took part: with (one agent@device or human name) or between (two of them). Page back with before (a message id or unix ms). Bodies over 1500 characters are cut: read_message shows all of it.",
+         "inputSchema": {"type": "object", "properties": {
+            "with": {"type": "string"}, "between": {"type": "array", "items": {"type": "string"}},
+            "before": {"type": "string", "description": "Message id (or unix ms): show messages older than it"},
+            "limit": {"type": "integer", "default": 30, "description": "Up to 200"}}}},
+        {"name": "search_history", "description": "Read-only, for a human's central AI only: search past Starling messages for text (newest matches, shown oldest first). Takes the same with/between/before filters as history.",
+         "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string"}, "with": {"type": "string"}, "between": {"type": "array", "items": {"type": "string"}},
+            "before": {"type": "string"}, "limit": {"type": "integer", "default": 30}},
+          "required": ["query"]}},
+        {"name": "read_message", "description": "Read-only, for a human's central AI only: one past message in full, by id.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
         {"name": "message_status", "description": "Check a message you sent: delivered, queued, error; for received ones, file download status.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}
     ])
@@ -279,6 +296,8 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
         "whoami" => pretty(&c.call("whoami", json!({})).await?),
         "list_agents" => pretty(&c.call("list_agents", json!({})).await?),
         "send" => pretty(&c.call("send", args).await?),
+        "end_thread" => pretty(&c.call("end_thread", args).await?),
+        "history" | "search_history" | "read_message" => pretty(&c.call(name, args).await?),
         "describe_self" => pretty(&c.call("describe_self", args).await?),
         "set_activity" => pretty(&c.call("set_activity", args).await?),
         "message_status" => pretty(&c.call("message", args).await?),

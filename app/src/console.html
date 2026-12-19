@@ -182,6 +182,14 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 /* ---------- login ---------- */
 #login{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;z-index:30}
 #login .box{width:100%;max-width:360px}
+#conn{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;z-index:29;text-align:center}
+#conn .box{width:100%;max-width:360px}
+#conn h1{font-size:28px;margin:0 0 6px;letter-spacing:-.4px}
+#conn .btn{margin-top:20px}
+#netbar{flex:0 0 auto;margin:0 12px 8px;padding:8px 12px;border-radius:12px;background:var(--s2);color:var(--dim);font-size:13.5px;font-weight:600}
+.older{display:flex;justify-content:center;padding:6px 0}
+.vtap{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;aspect-ratio:16/9;max-height:320px;border-radius:12px;background:var(--s2);color:var(--text);font-weight:600}
+.vtap svg{width:28px;height:28px}
 #login h1{font-size:28px;margin:0 0 6px;letter-spacing:-.4px}
 #login .names{display:flex;flex-direction:column;gap:10px;margin:22px 0 10px}
 #login .names button{height:54px;border-radius:14px;background:var(--s1);display:flex;align-items:center;gap:12px;padding:0 14px;font-weight:600;font-size:16px}
@@ -248,12 +256,20 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
   </form>
 </div></div>
 
+<!-- Shown instead of a blank page while the first load hasn't arrived (or keeps failing). -->
+<div id="conn"><div class="box">
+  <h1>Starling</h1>
+  <div class="sub" id="connTxt">Connecting to your laptop...</div>
+  <button class="btn pri" id="connRetry" type="button" data-act="retry">Try again</button>
+</div></div>
+
 <div id="app" class="hidden">
   <header>
     <button class="me" data-act="account" id="meBtn"></button>
     <span class="grow"></span>
     <button class="stopbtn" id="stopBtn" data-act="stop"><i></i>Stop</button>
   </header>
+  <div id="netbar" class="hidden"></div>
   <div id="banner" class="hidden"><span id="bannerTxt"></span><button data-act="resume">Resume</button></div>
   <main>
     <aside id="rail">
@@ -305,7 +321,10 @@ let S = null;                    // last /api/state (meta)
 const M = new Map();             // id -> message
 let cursor = 0, sorted = [], dirty = true;
 let route = {v:'inbox'};
-const ui = {drafts:{}, files:{}, filter:'all', othersOpen:false, open:new Set(), pickName:null};
+const ui = {drafts:{}, files:{}, filter:'all', othersOpen:false, open:new Set(), pickName:null,
+  vplay:new Set(),   // videos the person tapped to play
+  noOlder:{},        // conversations ('' = all traffic) with nothing older on the laptop
+  acShow:250};       // how many events Activity shows
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -327,6 +346,7 @@ function agents(){ return S?.agents || []; }
 function agentByAddr(a){ return agents().find(x => x.address === a); }
 
 function ago(ms){ const s=Math.max(0,(Date.now()-ms)/1000); if(s<60) return 'now'; if(s<3600) return Math.floor(s/60)+'m'; if(s<86400) return Math.floor(s/3600)+'h'; return Math.floor(s/86400)+'d'; }
+function mark(m){ return m.end ? ' \u00b7 closed' : m.auto ? ' \u00b7 auto' : ''; }
 function clock(ms){ return new Date(ms).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
 function dayLabel(ms){ const d=new Date(ms), t=new Date(); const y=new Date(); y.setDate(t.getDate()-1);
   return d.toDateString()===t.toDateString()?'Today':d.toDateString()===y.toDateString()?'Yesterday':d.toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}); }
@@ -335,30 +355,83 @@ function stateOf(a){ const st=(a?.status||''); if(/offline/.test(st)) return ['o
   if(/listening/.test(st)) return ['listening','Listening']; if(/online/.test(st)) return ['listening','Chat open']; if(/active|working/.test(st)) return ['working','Working']; return ['idle','Idle']; }
 
 // ============ api ============
-async function api(path, body){
-  const opts = {credentials:'same-origin', headers:{'X-Starling':'1'}};
+// Every request gives up after `ms` (default 15 s): when iOS suspends the Home Screen app
+// mid-request, the fetch can otherwise hang forever and freeze the app.
+let unauth = 0; // 401s in a row: one alone can be a blip (e.g. a laptop that hasn't heard of the sign-in yet)
+async function api(path, body, ms){
+  const ctl = new AbortController(), timer = setTimeout(()=>ctl.abort(), ms || 15000);
+  const opts = {credentials:'same-origin', headers:{'X-Starling':'1'}, signal: ctl.signal};
   const dev = BASE && localStorage.getItem(DEV_KEY); if (dev) { opts.headers['X-Starling-Device'] = dev; devCookie(); }
   if (body !== undefined){ opts.method='POST'; opts.headers['Content-Type']='application/json'; opts.body=JSON.stringify(body); }
-  const r = await fetch(path, opts);
-  if (r.status === 401){ showLogin(); throw new Error('Signed out'); }
-  if (!r.ok) throw new Error((await r.text()) || r.statusText);
-  return r.json();
+  try{
+    const r = await fetch(path, opts);
+    if (r.status === 401 && !path.endsWith('/api/login')){
+      if (++unauth >= 2) showLogin();
+      const e = new Error('Signed out'); e.status = 401; throw e;
+    }
+    if (!r.ok){ const e = new Error((await r.text()) || r.statusText); e.status = r.status; throw e; }
+    unauth = 0;
+    return await r.json();
+  }catch(e){
+    if (e.name === 'AbortError'){ const t = new Error('Your laptop is taking too long to answer'); t.status = 0; throw t; }
+    throw e;
+  }finally{ clearTimeout(timer); }
 }
 function toast(t){ const el=$('toast'); el.textContent=t; el.classList.remove('hidden'); clearTimeout(el._h); el._h=setTimeout(()=>el.classList.add('hidden'), 2600); }
 
-let polling = null, inflight = false;
+let polling = null, inflight = false, inflightAt = 0, seq = 0, applied = 0, fails = 0;
 async function refresh(){
-  if (inflight) return; inflight = true;
+  // A request older than 35 s is treated as lost (iOS can drop it while the app is suspended).
+  if (inflight && Date.now() - inflightAt < 35000) return;
+  inflight = true; inflightAt = Date.now();
+  const my = ++seq;
+  let r;
   try{
-    const r = await api(BASE+'/api/state?since='+cursor);
-    if (r.full) M.clear();
-    for (const m of r.messages){ M.set(m.id, m); }
-    if (r.messages.length || r.full) dirty = true;
-    cursor = r.cursor; S = r;
-    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
-    render();
-  }catch(e){} finally{ inflight = false; }
+    r = await api(BASE+'/api/state?since='+cursor, undefined, cursor ? 15000 : 30000);
+  }catch(e){
+    if (my === seq) inflight = false;
+    if (!$('login').classList.contains('hidden')) return; // signed out: the login screen is up
+    fails++; netState(e);
+    return;
+  }
+  if (my === seq) inflight = false;
+  if (my < applied) return; // an older request finished after a newer one
+  applied = my; fails = 0;
+  if (r.full) M.clear();
+  for (const m of r.messages){ M.set(m.id, m); }
+  if (r.messages.length || r.full) dirty = true;
+  cursor = r.cursor; S = r;
+  netState(null);
+  $('login').classList.add('hidden'); $('conn').classList.add('hidden'); $('app').classList.remove('hidden');
+  try{ render(); }catch(e){ reportError(e); }
 }
+// Connection state: a full screen until the first load arrives (never a blank page), then a
+// thin bar above the app while the laptop can't be reached. Polling keeps retrying meanwhile.
+function netState(e){
+  const bar = $('netbar');
+  if (!e){ bar.classList.add('hidden'); return; }
+  const msg = !navigator.onLine ? "You're offline. Retrying when you're back online..."
+    : e.status === 401 ? 'Checking your sign-in...'
+    : (e instanceof TypeError || !e.message) ? "Can't reach Starling. Retrying..."
+    : e.message.trim().replace(/\.+$/, '') + '. Retrying...';
+  if (!S){
+    $('app').classList.add('hidden'); $('conn').classList.remove('hidden');
+    $('connTxt').textContent = fails > 1 ? msg : 'Connecting to your laptop...';
+  } else if (fails >= 2){ bar.textContent = msg; bar.classList.remove('hidden'); }
+}
+// Never fail silently: show what broke (and, with nothing on screen, keep the connecting
+// screen up with the error rather than a blank page).
+let lastErr = '';
+function reportError(e){
+  const m = (e && (e.message || String(e))) || 'unknown error';
+  try{ console.error(e); }catch{}
+  if (m === lastErr) return; lastErr = m; setTimeout(()=>{ lastErr = ''; }, 10000);
+  if ($('app').classList.contains('hidden') && $('login').classList.contains('hidden')){
+    $('conn').classList.remove('hidden'); $('connTxt').textContent = 'Something went wrong: ' + m;
+  } else toast('Something went wrong: ' + m);
+}
+window.addEventListener('error', e=>{ if (e instanceof ErrorEvent) reportError(e.error || e.message); });
+window.addEventListener('unhandledrejection', e=>reportError(e.reason));
 // ============ phone notifications (Web Push) ============
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -439,13 +512,21 @@ function renderNudge(){
   el.innerHTML = show ? `<div class="row" style="margin:0 0 12px;gap:10px"><div style="flex:1"><div>Get notified on this ${isIOS?'phone':'device'}</div><div class="sub">${st==='home'?'First add Starling to your Home Screen (Share, then Add to Home Screen).':'When an agent needs you or someone messages you.'}</div></div>${st==='off'?'<button class="btn pri" data-act="pushon">Turn on</button>':''}<button class="link" data-act="nudgeoff">Not now</button></div>` : '';
 }
 
-function startPolling(){ clearInterval(polling); polling = setInterval(()=>{ if(!document.hidden) refresh(); }, 2000); }
-document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) refresh(); });
+// Every 2 s while visible; after a few failures, every 6 s (so a dead connection isn't hammered).
+function startPolling(){ clearInterval(polling); polling = setInterval(()=>{
+  if (document.hidden || (fails > 3 && Date.now() - inflightAt < 6000)) return;
+  refresh(); }, 2000); }
+// Back in the foreground (or back online): a request from before the app was suspended may
+// never finish, so don't wait for it.
+function wake(){ inflight = false; refresh(); }
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) wake(); });
+window.addEventListener('pageshow', e=>{ if (e.persisted) wake(); });
+window.addEventListener('online', wake);
 
 // ============ login ============
 async function showLogin(){
-  clearInterval(polling); cursor = 0; M.clear(); dirty = true;
-  $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+  clearInterval(polling); cursor = 0; M.clear(); dirty = true; unauth = 0;
+  $('app').classList.add('hidden'); $('conn').classList.add('hidden'); $('login').classList.remove('hidden');
   let names = [];
   try{ names = (await (await fetch(BASE+'/api/humans')).json()).humans; }catch{}
   const list = names.map(n=>`<button data-name="${esc(n)}">${avatar(n)}${esc(title(n))}</button>`).join('') +
@@ -553,8 +634,10 @@ function filesHtml(m, inline=true){
     if (k && !inline) return `<span class="mthumb" ${open}>${k==='image'?`<img src="${esc(u)}" alt="" loading="lazy">`:`<span class="ic">${k==='video'?PLAY:WAVE}</span>`}<span class="n">${n}</span></span>`;
     const cap = `<div class="cap"><span class="n">${n}</span><span>${size(a.size)}</span><a href="${esc(u)}" download="${n}" aria-label="Download">${IC.down}</a></div>`;
     if (k==='image') return `<div class="media"><img src="${esc(u)}" alt="${n}" loading="lazy" ${open}>${cap}</div>`;
-    if (k==='video') return `<div class="media"><video src="${esc(u)}#t=0.1" controls playsinline preload="metadata"></video>${cap}</div>`;
-    if (k==='audio') return `<div class="media"><audio src="${esc(u)}" controls preload="metadata"></audio>${cap}</div>`;
+    // Nothing is fetched until it's played: a long thread with many videos would otherwise
+    // start them all loading at once through the phone relay.
+    if (k==='video') return `<div class="media">${ui.vplay.has(u) ? `<video src="${esc(u)}" controls playsinline preload="metadata"></video>` : `<button class="vtap" data-act="vplay" data-u="${esc(u)}">${PLAY}<span>Play video</span></button>`}${cap}</div>`;
+    if (k==='audio') return `<div class="media"><audio src="${esc(u)}" controls preload="none"></audio>${cap}</div>`;
     return `<a class="file" href="${esc(u)}" target="_blank" rel="noopener">${IC.file}<span class="n">${n}</span><span class="z">${size(a.size)}</span>${IC.down}</a>`;
   }).join('');
 }
@@ -669,7 +752,9 @@ function mountThread(v, addr){
   const t = v.querySelector('#thText'); t.value = ui.drafts['t'+addr]||''; autosize(t);
   t.addEventListener('input', ()=>{ ui.drafts['t'+addr]=t.value; autosize(t); });
   t.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey && wide()){ e.preventDefault(); sendThread(); } });
-  v.querySelector('#thMsgs')._first = true;
+  const mb = v.querySelector('#thMsgs'); mb._first = true; mb.dataset.addr = addr;
+  // Scrolled to the top: fetch the earlier part of this conversation from the laptop.
+  mb.addEventListener('scroll', ()=>{ if (mb.scrollTop < 60 && !ui.noOlder[addr]) loadOlder(addr); }, {passive:true});
   renderPend();
 }
 function updateThread(v, addr){
@@ -681,6 +766,7 @@ function updateThread(v, addr){
   const box = v.querySelector('#thMsgs');
   const atBottom = box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const items = []; let lastDay = '';
+  if (!ui.noOlder[addr]) items.push({k:'older', _cls:'older', h:`<button class="link" data-act="older" data-a="${esc(addr)}">Earlier messages</button>`});
   for (const m of list){
     const d = dayLabel(m.created_at); if (d!==lastDay){ lastDay=d; items.push({k:'d'+d, _cls:'day', h:esc(d)}); }
     const human = isHuman(m.from) || isHuman(m.to);
@@ -692,9 +778,9 @@ function updateThread(v, addr){
     const out = isHuman(m.from), hn = local(out ? m.from : m.to);
     const lbl = out ? (isMe(m.from) ? '' : title(hn)) : (local(m.to)==='me' || isMe(m.to) ? '' : 'to ' + title(hn));
     const err = m.error && !m.delivered ? `<div class="err">${/^refused/.test(m.error)?esc(m.error):'Queued: laptop offline'}</div>` : '';
-    items.push({k:m.id, _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}</div>${err}`});
+    items.push({k:m.id, _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
   }
-  if (!items.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
+  if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
   sync(box, items, i=>i.k, i=>i.h);
   if (atBottom){ box.scrollTop = box.scrollHeight; box._first = false; }
 }
@@ -762,13 +848,14 @@ UPDATE.activity = v => {
   let l = msgs();
   if (ui.filter==='agents') l = l.filter(m=>!isHuman(m.from) && !isHuman(m.to));
   if (ui.filter==='files') l = l.filter(m=>(m.attachments||[]).length);
-  l = l.slice(-250).reverse();
+  l = l.slice(-ui.acShow).reverse();
   const items = l.map(m=>{
     const nm = (a, to) => isHuman(a) ? esc(to && local(a)==='me' ? 'anyone' : humanLabel(a)) : esc(local(a));
     const agent = !isHuman(m.from) ? m.from : m.to;
-    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}</span></div>${m.body?`<div class="t">${esc(m.body)}</div>`:''}${filesHtml(m, false)}`};
+    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}${mark(m)}</span></div>${m.body?`<div class="t">${esc(m.body)}</div>`:''}${filesHtml(m, false)}`};
   });
   if (!items.length) items.push({k:'e', _cls:'empty', h: ui.filter==='files'?'No files yet.':'Nothing yet.'});
+  if (!ui.noOlder['']) items.push({k:'more', _cls:'older', h:'<button class="link" data-act="older" data-a="">Show earlier</button>'});
   sync($('acList'), items, i=>i.k, i=>i.h);
 };
 
@@ -1007,6 +1094,12 @@ document.addEventListener('click', async e=>{
     case 'nudgeoff': localStorage.setItem('starling_nudge', '1'); render(); break;
     case 'logout': await fetch(BASE+'/api/logout', {method:'POST', headers:{'X-Starling':'1'}}); closeSheet(); showLogin(); break;
     case 'newtask': newTaskSheet(); break;
+    case 'retry': $('connTxt').textContent = 'Connecting to your laptop...'; wake(); break;
+    case 'vplay': {
+      // Videos load only when tapped: many at once through the phone relay starve everything else.
+      const u = el.dataset.u; ui.vplay.add(u);
+      el.outerHTML = `<video src="${esc(u)}" controls playsinline autoplay></video>`; break; }
+    case 'older': loadOlder(el.dataset.a || ''); break;
     case 'ce-change': ui.cePick = true; render(); break;
     case 'ce-cancel': ui.cePick = false; render(); break;
     case 'ce-pick': setCentral(el.dataset.a); break;
@@ -1018,6 +1111,28 @@ document.addEventListener('click', async e=>{
     default: if (act.startsWith('su-')) setupAction(act, el);
   }
 });
+// The first load holds only recent traffic: fetch the page before the oldest message we have,
+// for one conversation (addr) or for all traffic ('').
+const loadingOlder = new Set();
+async function loadOlder(addr){
+  if (loadingOlder.has(addr) || ui.noOlder[addr]) return;
+  loadingOlder.add(addr);
+  const have = addr ? msgs().filter(m=>m.from===addr || m.to===addr) : msgs();
+  const before = have.length ? have[0].created_at : Date.now();
+  const box = addr ? [...document.querySelectorAll('#thMsgs')].find(b=>b.dataset.addr===addr) : null;
+  const prevH = box ? box.scrollHeight : 0, prevTop = box ? box.scrollTop : 0;
+  try{
+    const r = await api(`${BASE}/api/history?before=${before}&addr=${encodeURIComponent(addr)}`);
+    for (const m of r.messages){ if (!M.has(m.id)) M.set(m.id, m); }
+    if (r.messages.length) dirty = true;
+    if (!r.more) ui.noOlder[addr] = true;
+    if (!addr) ui.acShow += 100;
+    render();
+    // Keep what the person was looking at in place while earlier messages appear above it.
+    if (box && box.isConnected) box.scrollTop = prevTop + (box.scrollHeight - prevH);
+  }catch(e){ toast(e.message); }
+  finally{ loadingOlder.delete(addr); }
+}
 function openThread(addr){
   if (wide()){ paneAddr = addr; render(); return; }
   go('thread', addr);
@@ -1032,10 +1147,11 @@ async function boot(){
     try{ const r = await api(BASE+'/api/login', {code: m[1]}); if(r.device) localStorage.setItem(DEV_KEY, r.device); }catch(e){ toast(e.message); } }
   devCookie();
   onRoute();
-  await pushInit();
-  cursor = 0; await refresh();
-  if (!S) return;
-  startPolling();
+  // Poll from the start, even if the first load fails: it retries until the laptop answers.
+  cursor = 0; startPolling();
+  // Knowing whether push is on avoids a wrong "turn on notifications" nudge; never wait long.
+  await Promise.race([pushInit().catch(()=>{}), new Promise(r=>setTimeout(r, 3000))]);
+  await refresh();
 }
 boot();
 </script>

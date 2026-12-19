@@ -102,6 +102,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS push_prefs (
                 human TEXT PRIMARY KEY, enabled INTEGER NOT NULL, mode TEXT NOT NULL,
                 hide_text INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS closed_threads (
+                id TEXT PRIMARY KEY, by_addr TEXT NOT NULL, closed_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS vapid_keys (
                 public TEXT PRIMARY KEY, private TEXT NOT NULL, created_at INTEGER NOT NULL);
             ",
@@ -465,6 +467,31 @@ impl Store {
         }
         Ok(())
     }
+    /// A conversation was closed (end_thread) at message `id`: later replies under it don't wake anyone.
+    pub fn close_thread(&self, id: &str, by: &str) -> Result<()> {
+        self.c().execute(
+            "INSERT OR IGNORE INTO closed_threads(id,by_addr,closed_at) VALUES(?1,?2,?3)",
+            params![id, by, now_ms()],
+        )?;
+        Ok(())
+    }
+    /// Is message `id`, or any message it replies to (up the chain), a closed conversation?
+    pub fn thread_closed(&self, id: Option<&str>) -> Result<bool> {
+        let mut cur = id.map(str::to_string);
+        for _ in 0..200 {
+            let Some(id) = cur else { return Ok(false) };
+            let c = self.c();
+            let hit: Option<i64> =
+                c.query_row("SELECT 1 FROM closed_threads WHERE id=?1", [&id], |r| r.get(0)).optional()?;
+            if hit.is_some() {
+                return Ok(true);
+            }
+            let env: Option<String> = c.query_row("SELECT env FROM messages WHERE id=?1", [&id], |r| r.get(0)).optional()?;
+            drop(c);
+            cur = env.and_then(|e| serde_json::from_str::<Envelope>(&e).ok()).and_then(|e| e.reply_to);
+        }
+        Ok(false)
+    }
     pub fn get_msg(&self, id: &str) -> Result<Option<StoredMsg>> {
         Ok(self.query_msgs("WHERE id=?1", params![id], 1)?.into_iter().next())
     }
@@ -536,6 +563,48 @@ impl Store {
         let mut v = self.query_msgs("ORDER BY created_at DESC", params![], limit)?;
         v.reverse();
         Ok(v)
+    }
+    /// The `limit` messages just before `before` (created_at, ms), oldest first: all traffic,
+    /// or only one agent's conversation (`addr` as sender or recipient).
+    pub fn older(&self, before: i64, addr: Option<&str>, limit: usize) -> Result<Vec<StoredMsg>> {
+        let mut v = match addr {
+            Some(a) => self.query_msgs(
+                "WHERE created_at<?1 AND (from_addr=?2 OR to_addr=?2) ORDER BY created_at DESC",
+                params![before, a],
+                limit,
+            )?,
+            None => self.query_msgs("WHERE created_at<?1 ORDER BY created_at DESC", params![before], limit)?,
+        };
+        v.reverse();
+        Ok(v)
+    }
+    /// History search for a central AI, newest first: messages involving every one of `parties`
+    /// (agent@device, or a bare human name for that human on any laptop), older than `before`
+    /// (ms), whose text contains `text`.
+    pub fn find_msgs(&self, parties: &[String], before: Option<i64>, text: Option<&str>, limit: usize) -> Result<Vec<StoredMsg>> {
+        fn like(s: &str) -> String {
+            s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+        }
+        let mut conds: Vec<String> = Vec::new();
+        let mut args: Vec<String> = Vec::new();
+        for p in parties {
+            if p.contains('@') {
+                conds.push(format!("(from_addr=?{a} OR to_addr=?{a})", a = args.len() + 1));
+                args.push(p.clone());
+            } else {
+                conds.push(format!("(from_addr LIKE ?{a} ESCAPE '\\' OR to_addr LIKE ?{a} ESCAPE '\\')", a = args.len() + 1));
+                args.push(format!("{}@%", like(p)));
+            }
+        }
+        if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+            conds.push(format!("json_extract(env,'$.body') LIKE ?{} ESCAPE '\\'", args.len() + 1));
+            args.push(format!("%{}%", like(t.trim())));
+        }
+        if let Some(b) = before {
+            conds.push(format!("created_at<{b}"));
+        }
+        let clause = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
+        self.query_msgs(&format!("{clause} ORDER BY created_at DESC"), rusqlite::params_from_iter(args.iter()), limit)
     }
     /// Incoming messages whose attachments still need downloading (resumed after restarts).
     pub fn pending_downloads(&self) -> Result<Vec<StoredMsg>> {
@@ -636,4 +705,40 @@ fn add_col(c: &Connection, table: &str, col: &str, decl: &str) -> Result<bool> {
         c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl};"))?;
     }
     Ok(!exists)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(id: &str, from: &str, to: &str, body: &str, reply_to: Option<&str>, at: i64) -> Envelope {
+        Envelope {
+            v: 1, id: id.into(), from: from.into(), to: to.into(), body: body.into(), attachments: vec![],
+            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false,
+        }
+    }
+
+    #[test]
+    fn closed_threads_and_history_search() {
+        let dir = std::env::temp_dir().join(format!("starling-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = Store::open(&dir.join("t.db")).unwrap();
+        st.insert_msg(&env("a", "x@d1", "y@d2", "first 100% done", None, 1), "out").unwrap();
+        st.insert_msg(&env("b", "y@d2", "x@d1", "second", Some("a"), 2), "in").unwrap();
+        st.insert_msg(&env("c", "yash@d1", "x@d1", "from yash", None, 3), "local").unwrap();
+
+        assert!(!st.thread_closed(Some("b")).unwrap());
+        st.close_thread("a", "x@d1").unwrap();
+        assert!(st.thread_closed(Some("b")).unwrap(), "a reply under a closed message is closed");
+        assert!(!st.thread_closed(Some("c")).unwrap());
+        assert!(!st.thread_closed(None).unwrap());
+
+        let ids = |v: Vec<StoredMsg>| v.into_iter().map(|m| m.env.id).collect::<Vec<_>>();
+        assert_eq!(ids(st.find_msgs(&["yash".into()], None, None, 10).unwrap()), vec!["c"]);
+        assert_eq!(ids(st.find_msgs(&["x@d1".into(), "y@d2".into()], None, None, 10).unwrap()), vec!["b", "a"]);
+        assert_eq!(ids(st.find_msgs(&[], Some(2), None, 10).unwrap()), vec!["a"]);
+        assert_eq!(ids(st.find_msgs(&[], None, Some("100%"), 10).unwrap()), vec!["a"]);
+        assert_eq!(ids(st.find_msgs(&[], None, Some("SECOND"), 10).unwrap()), vec!["b"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

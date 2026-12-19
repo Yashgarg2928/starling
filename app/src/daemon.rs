@@ -288,9 +288,15 @@ impl Daemon {
                     " You are {h}'s central AI: {h} chose you as their main point of contact on Starling. You may talk to every \
                      agent on the mesh (list_agents shows them all; message them with send) and gather their updates for {h}. \
                      How you work is up to {h}: follow their instructions. Only {h} can change who their central AI is, from the \
-                     Starling console or terminal; never try to change it yourself."
+                     Starling console or terminal; never try to change it yourself. You can read past Starling messages \
+                     (read-only) with history, search_history and read_message."
                 ));
             }
+            n.push_str(
+                " When a conversation with another agent is finished, call end_thread with the last message's id instead of \
+                 sending \"no reply needed\" or an acknowledgement. Messages marked auto=\"true\" are another agent's automatic \
+                 report-back: answer only if there's something new to say.",
+            );
         }
         n
     }
@@ -512,6 +518,23 @@ impl Daemon {
         reply_to: Option<String>,
         files: Vec<PathBuf>,
     ) -> Result<StoredMsg> {
+        self.send_ex(from_agent, is_human, to, body, reply_to, files, false, false).await
+    }
+
+    /// `send` with the daemon-set flags: `auto` (a woken agent's automatic final answer) and
+    /// `end` (the sender closed the conversation; doesn't wake the receiver).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_ex(
+        self: &Arc<Self>,
+        from_agent: &str,
+        is_human: bool,
+        to: &str,
+        body: &str,
+        reply_to: Option<String>,
+        files: Vec<PathBuf>,
+        auto: bool,
+        end: bool,
+    ) -> Result<StoredMsg> {
         if body.len() > MAX_BODY {
             bail!("message too long ({} bytes, max {}): send it as a file instead", body.len(), MAX_BODY);
         }
@@ -539,6 +562,7 @@ impl Daemon {
         };
         if let Some(limit) = limit
             && !is_human
+            && !end
             && hops as u16 > limit
         {
             bail!(
@@ -562,8 +586,50 @@ impl Daemon {
             hops: if is_human { 0 } else { hops },
             trust: if is_human { "human".into() } else { "agent".into() },
             created_at: now_ms(),
+            auto: auto && !is_human,
+            end: end && !is_human,
         };
         self.route(env).await
+    }
+
+    /// An agent closes a conversation at message `id` (one it sent or received). Later replies
+    /// under it are delivered but wake no one; the other side gets a closing note (which
+    /// doesn't wake them either). A human's message, or a new conversation, wakes as usual.
+    pub async fn end_thread(self: &Arc<Self>, agent: &str, id: &str, note: &str) -> Result<StoredMsg> {
+        let me = format!("{agent}@{}", self.name);
+        let m = self.store.get_msg(id)?.ok_or_else(|| anyhow!("no message with id {id}"))?;
+        let other = if m.env.to == me {
+            m.env.from.clone()
+        } else if m.env.from == me {
+            m.env.to.clone()
+        } else {
+            bail!("message {id} isn't to or from you");
+        };
+        self.store.close_thread(id, &me)?;
+        let note = note.trim();
+        let body = if note.is_empty() { "(conversation closed)".to_string() } else { note.chars().take(2000).collect() };
+        self.send_ex(agent, false, &other, &body, Some(id.to_string()), vec![], false, true).await
+    }
+
+    /// Should this message start (or interrupt) the agent? Humans always do. A closing note,
+    /// anything under a closed conversation, and an automatic answer to an automatic answer
+    /// are delivered to the inbox but wake no one: that's what stops agents acknowledging
+    /// each other forever. An explicit `send` wakes as usual.
+    pub fn should_wake(&self, env: &Envelope) -> bool {
+        if env.trust == "human" {
+            return true;
+        }
+        if env.end || self.store.thread_closed(env.reply_to.as_deref()).unwrap_or(false) {
+            return false;
+        }
+        if env.auto
+            && let Some(r) = &env.reply_to
+            && let Ok(Some(p)) = self.store.get_msg(r)
+            && p.env.auto
+        {
+            return false;
+        }
+        true
     }
 
     /// "agent" → "agent@thisdevice"; a human's bare name ("yash", "me") → "yash@thisdevice"
@@ -655,6 +721,12 @@ impl Daemon {
                 self.clone().start_downloads(env.clone());
             }
         }
+        // The sender closed this conversation: remember it here too.
+        if env.end
+            && let Some(r) = &env.reply_to
+        {
+            let _ = self.store.close_thread(r, &env.from);
+        }
         self.new_msg.notify_waiters();
 
         if self.is_human(&agent) {
@@ -681,8 +753,8 @@ impl Daemon {
                     let Ok(agents) = self.store.agents() else { continue };
                     for a in agents.iter().filter(|a| a.spawn.is_some()) {
                         let to = format!("{}@{}", a.name, self.name);
-                        if let Ok(msgs) = self.store.inbox(&to, true, 1)
-                            && let Some(m) = msgs.last()
+                        if let Ok(msgs) = self.store.inbox(&to, true, 20)
+                            && let Some(m) = msgs.iter().rev().find(|m| self.should_wake(&m.env))
                         {
                             self.maybe_spawn(&a.name, &m.env).await;
                         }
@@ -875,7 +947,7 @@ impl Daemon {
     async fn maybe_spawn(self: &Arc<Self>, agent: &str, env: &Envelope) {
         let Ok(Some(a)) = self.store.agent(agent) else { return };
         let Some(cmd) = a.spawn.clone() else { return };
-        if self.paused.load(Ordering::SeqCst) {
+        if self.paused.load(Ordering::SeqCst) || !self.should_wake(env) {
             return;
         }
         // A running chat picks it up itself: it's listening (idle hook), or its Claude Code
@@ -909,7 +981,7 @@ impl Daemon {
             if let Err(e) = res {
                 warn!("spawn {} failed: {e:#}", a.name);
                 let _ = d
-                    .send(&a.name, false, &env.from, &format!("(auto-reply) I could not process your message: {e:#}"), Some(env.id.clone()), vec![])
+                    .send_ex(&a.name, false, &env.from, &format!("(auto-reply) I could not process your message: {e:#}"), Some(env.id.clone()), vec![], true, false)
                     .await;
             }
         });
@@ -924,7 +996,9 @@ impl Daemon {
         }
         let ids: Vec<String> = msgs.iter().map(|m| m.env.id.clone()).collect();
         self.store.mark_read(&ids)?;
-        let last = msgs.last().unwrap().env.clone();
+        // Answer the newest message that woke us (not a closing note or an automatic ack
+        // that came in alongside it).
+        let last = msgs.iter().rev().find(|m| self.should_wake(&m.env)).unwrap_or(msgs.last().unwrap()).env.clone();
 
         let mut prompt = format!(
             "You are the agent \"{}\" on device \"{}\" in the user's Starling mesh. You were started automatically because messages arrived.\n{}\n\n",
@@ -934,7 +1008,12 @@ impl Daemon {
             prompt.push_str(&format_for_agent(&m.env));
             prompt.push('\n');
         }
-        prompt.push_str("\nDo what is reasonable and safe. Your final answer will be sent back automatically as a reply to the last message's sender.");
+        prompt.push_str(
+            "\nDo what is reasonable and safe. Your final answer is sent back automatically to the sender of the last message, as a \
+             report-back marked auto. If you need the other agent to act or reply, use the send tool explicitly: an automatic answer \
+             to an automatic answer does not wake anyone. If the conversation is finished, call end_thread instead of replying. \
+             If nothing needs saying (a thank-you, an acknowledgement), answer exactly NO_REPLY and nothing is sent.",
+        );
 
         info!("spawning {} for {} message(s)", a.name, msgs.len());
         let mut child = spawn_command(cmd)
@@ -965,8 +1044,13 @@ impl Daemon {
             let err = String::from_utf8_lossy(&out.stderr);
             bail!("`{cmd}` exited with {}: {}", out.status, err.chars().take(500).collect::<String>());
         }
-        if reply.is_empty() {
-            reply = "(done, no output)".into();
+        // The agent chose not to answer (an acknowledgement, say), or closed the conversation
+        // with end_thread during the run: send nothing, so two agents woken in the background
+        // can't keep acknowledging each other forever.
+        let tail = reply.lines().last().map(str::trim).unwrap_or("");
+        if reply.is_empty() || matches!(tail, "NO_REPLY" | "[end]") || self.store.thread_closed(Some(&last.id)).unwrap_or(false) {
+            info!("{} sent no automatic reply to {}", a.name, last.id);
+            return Ok(());
         }
         if reply.len() > MAX_BODY - 100 {
             let mut cut = MAX_BODY - 100;
@@ -976,7 +1060,7 @@ impl Daemon {
             reply.truncate(cut);
             reply.push_str("\n…(truncated)");
         }
-        self.send(&a.name, false, &last.from, &reply, Some(last.id.clone()), vec![]).await?;
+        self.send_ex(&a.name, false, &last.from, &reply, Some(last.id.clone()), vec![], true, false).await?;
         Ok(())
     }
 
