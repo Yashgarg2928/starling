@@ -32,6 +32,9 @@ header{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 12px 8
 .me{display:flex;align-items:center;gap:9px;min-height:44px;padding-right:8px;font-weight:600}
 .av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#0b0d12;flex:0 0 auto;text-transform:uppercase}
 .grow{flex:1}
+.sidebtn{display:none;width:36px;height:36px;border-radius:10px;align-items:center;justify-content:center;color:var(--dim)}
+.sidebtn svg{width:20px;height:20px}
+.sidebtn:hover{background:var(--s1);color:var(--text)}
 .stopbtn{height:36px;padding:0 14px;border-radius:10px;font-weight:600;font-size:14px;color:var(--red);border:1px solid rgba(255,95,95,.35);display:flex;align-items:center;gap:7px}
 .stopbtn i{width:9px;height:9px;background:var(--red);border-radius:2px;display:block}
 #banner{flex:0 0 auto;display:flex;align-items:center;gap:10px;margin:0 12px 8px;padding:10px 12px;border-radius:12px;background:rgba(245,176,65,.13);color:var(--amber);font-size:14px;font-weight:600}
@@ -297,6 +300,8 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
   #pane .drop{position:absolute;pointer-events:none;border:2px solid var(--blue,#7aa2ff);background:rgba(122,162,255,.12);border-radius:6px;z-index:5;display:none}
   #pane.dragging .tile *{pointer-events:none}
   main.split #view{flex:0 0 300px}
+  .sidebtn{display:flex}
+  main.noside #rail,main.noside #view{display:none}
   .agent[draggable=true]{cursor:pointer}
   main.full #view{flex:1;border-right:0}
   main.full #pane{display:none}
@@ -328,6 +333,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
 
 <div id="app" class="hidden">
   <header>
+    <button class="sidebtn" data-act="side" id="sideBtn" title="Hide side panels (Cmd+\)" aria-label="Hide side panels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
     <button class="me" data-act="account" id="meBtn"></button>
     <span class="grow"></span>
     <button class="stopbtn" id="stopBtn" data-act="stop"><i></i>Stop</button>
@@ -728,6 +734,16 @@ function openViewer(u, k, n){
 }
 function closeViewer(){ $('viewer').classList.add('hidden'); $('viewerStage').innerHTML=''; }
 document.addEventListener('keydown', e=>{ if (e.key==='Escape' && !$('viewer').classList.contains('hidden')) closeViewer(); });
+// Wide screens: hide the left panels (menu and list) to give the chats the whole width.
+function toggleSide(force){
+  const off = force ?? !document.querySelector('main').classList.contains('noside');
+  document.querySelector('main').classList.toggle('noside', off);
+  localStorage.setItem('starling_noside', off ? '1' : '');
+  const b = $('sideBtn'); const t = off ? 'Show side panels (Cmd+\\)' : 'Hide side panels (Cmd+\\)';
+  b.title = t; b.setAttribute('aria-label', t); b.classList.toggle('on', off);
+}
+toggleSide(!!localStorage.getItem('starling_noside'));
+document.addEventListener('keydown', e=>{ if ((e.metaKey||e.ctrlKey) && e.key==='\\'){ e.preventDefault(); toggleSide(); } });
 // A video or audio that fails to load. If the file isn't on this laptop yet (it's still being
 // copied from the laptop that sent it, and the phone relay gives up after 2 minutes), try
 // again every 15 s. If the file is there, the browser can't play the format (e.g. some
@@ -1386,6 +1402,7 @@ document.addEventListener('click', async e=>{
       ui.panes[i] = a; if (at >= 0 && at !== i) ui.panes.splice(at, 1); ui.focus = ui.panes.indexOf(a); savePanes(); render(); break; }
     case 'stop': stopSheet(); break;
     case 'resume': try{ await api(BASE+'/api/pause', {paused:false}); toast('Resumed'); refresh(); }catch(err){ toast(err.message); } break;
+    case 'side': toggleSide(); break;
     case 'account': accountSheet(); break;
     case 'qr': showQr(); break;
     case 'notif': notifSheet(); break;
