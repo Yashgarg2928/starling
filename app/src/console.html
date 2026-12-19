@@ -137,7 +137,11 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .seg button.on{background:var(--s3);color:var(--text)}
 #pane .tile .seg{margin-left:auto}
 .work{flex:1;min-height:0;overflow-y:auto;padding:6px 14px 16px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;font-size:13.5px}
-.work h3{font-size:11.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:16px 0 6px}
+.work h3{font-size:11.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:16px 0 6px;cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px}
+.work h3:hover{color:var(--dim)}
+.work h3::before{content:"";width:0;height:0;border-left:4.5px solid transparent;border-right:4.5px solid transparent;border-top:5.5px solid currentColor;transition:transform .15s}
+.work .wsec.shut h3::before{transform:rotate(-90deg)}
+.work .wsec.shut .wb{display:none}
 .work .wst{display:flex;align-items:center;gap:8px;color:var(--dim);padding:8px 0 2px}
 .work .row{display:flex;gap:9px;align-items:flex-start;padding:4px 0;min-width:0}
 .work .row .mk{flex:0 0 auto;width:14px;height:14px;margin-top:3px;border-radius:50%;border:1.5px solid var(--faint)}
@@ -994,7 +998,8 @@ function renderWork(th){
     const w = r.work;
     if (!w.updated) h = '<div class="off">No Claude Code chat is linked to this agent yet. Once its chat runs again, its work shows here.</div>';
     else {
-      const sec = (title, body)=> body ? `<h3>${title}</h3>${body}` : '';
+      // Each section folds away on a tap of its title; the choice is remembered for every agent.
+      const sec = (key, title, body)=> body ? `<div class="wsec${workShut.has(key)?' shut':''}" data-sec="${key}"><h3>${title}</h3><div class="wb">${body}</div></div>` : '';
       const plan = (w.plan||[]).map(p=>`<div class="row ${esc(p.status)}"><span class="mk ${esc(p.status)}"></span><div class="tx">${esc(p.text)}</div></div>`).join('');
       const done = (w.plan||[]).filter(p=>p.status==='completed').length;
       const subs = (w.subagents||[]).map(x=>`<div class="row"><span class="dot ${x.running?'working':'idle'}" style="margin-top:5px"></span><div class="tx">${esc(x.description)}<div class="sub2">${x.running?'Running':'Finished'}${x.kind?' &middot; '+esc(x.kind):''} &middot; ${ago(x.t)}${x.last?' &middot; '+esc(x.last):''}</div></div></div>`).join('');
@@ -1008,10 +1013,10 @@ function renderWork(th){
         + (fl.length > 12 && !allF ? `<button class="link" data-act="allfiles" data-a="${esc(addr)}">Show all ${fl.length} files</button>` : '');
       const evs = (w.events||[]).slice().reverse().map(e=>`<div class="row ev k-${esc(e.kind)}${e.err?' err':''}"${e.detail?' data-x':''}><span class="k">${WK[e.kind]||esc(e.kind)}</span><div class="tx">${esc(e.text)}${e.err?' (failed)':''}${e.detail?`<span class="cmd">${esc(e.detail)}</span>`:''}</div><span class="tm">${clock(e.t)}</span></div>`).join('');
       h = `<div class="wst"><span class="dot ${w.busy?'working':'idle'}"></span>${w.busy?'Working now':'Idle'} &middot; last activity ${ago(w.updated)==='now'?'just now':ago(w.updated)+' ago'}</div>`
-        + sec(`Plan${plan?` &middot; ${done} of ${w.plan.length} done`:''}`, plan)
-        + sec('Subagents', subs) + sec('Background commands', bg)
-        + sec('Files', files ? `<div class="files">${files}</div>` : '')
-        + sec('What it did, newest first', evs || '<div class="off">Nothing yet.</div>');
+        + sec('plan', `Plan${plan?` &middot; ${done} of ${w.plan.length} done`:''}`, plan)
+        + sec('subs', 'Subagents', subs) + sec('bg', 'Background commands', bg)
+        + sec('files', 'Files', files ? `<div class="files">${files}</div>` : '')
+        + sec('events', 'What it did, newest first', evs || '<div class="off">Nothing yet.</div>');
     }
   }
   if (box._h === h) return;
@@ -1021,6 +1026,15 @@ function renderWork(th){
   box.querySelectorAll('.ev').forEach(e=>{ if (open.has(e.textContent)) e.classList.add('open'); });
 }
 document.addEventListener('click', e=>{ const ev = e.target.closest('.work .ev[data-x]'); if (ev && !window.getSelection().toString()) ev.classList.toggle('open'); });
+const workShut = new Set((localStorage.getItem('starling_workshut')||'').split(',').filter(Boolean));
+document.addEventListener('click', e=>{
+  const h = e.target.closest('.work .wsec > h3'); if (!h) return;
+  const s = h.parentElement, k = s.dataset.sec, shut = !s.classList.contains('shut');
+  shut ? workShut.add(k) : workShut.delete(k);
+  localStorage.setItem('starling_workshut', [...workShut].join(','));
+  document.querySelectorAll(`.work .wsec[data-sec="${k}"]`).forEach(x=>x.classList.toggle('shut', shut));
+  document.querySelectorAll('.thWork').forEach(b=>{ b._h = null; });
+});
 
 function updateThread(v, addr){
   const a = agentByAddr(addr), [k, word] = stateOf(a);
