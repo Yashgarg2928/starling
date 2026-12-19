@@ -64,6 +64,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/read", post(read))
         .route("/api/resolve", post(resolve))
         .route("/api/work", get(work))
+        .route("/api/sign", post(sign))
         .route("/api/central", post(central))
         .route("/api/history", get(history))
         .route("/api/signin-qr", post(signin_qr))
@@ -290,6 +291,15 @@ struct ReadBody {
 async fn read(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<ReadBody>) -> ApiResult {
     let caller = check(&d, &method, &headers)?;
     Ok(Json(dispatch(&d, &caller, "read", &json!({"ids": b.ids})).await.map_err(err)?))
+}
+
+/// Signed messages and signing keys (passkeys), for the signed-in person.
+async fn sign(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<AdminBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    if !["sign_prepare", "send_signed", "sign_keys", "sign_key_add", "sign_key_approve", "sign_key_rm"].contains(&b.method.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
+    }
+    Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
 }
 
 #[derive(Deserialize)]
@@ -694,6 +704,8 @@ async fn push_test(State(d): State<Arc<Daemon>>, method: Method, headers: Header
         auto: false,
         end: false,
         needs_you: false,
+        sig: None,
+        fwd: None,
     };
     let n = d.push_to_human(&me, &env, Some("Notifications work. You'll get one when an agent needs you.")).await.map_err(err)?;
     Ok(Json(json!({"sent": n})))

@@ -11,6 +11,7 @@ mod relay;
 mod webpush;
 mod service;
 mod work;
+mod sign;
 mod store;
 
 use std::path::{Path, PathBuf};
@@ -412,7 +413,7 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
             let notice = v["notice"].as_str().unwrap_or(proto::AGENT_NOTICE);
             println!("[Starling] You ({agent}) have {} new message(s). {notice}\n", msgs.len());
             for m in msgs {
-                println!("{}\n", proto::format_for_agent(&m.env));
+                println!("{}\n", m.for_agent());
             }
         }
         return 0;
@@ -449,7 +450,7 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
                 v["notice"].as_str().unwrap_or(proto::AGENT_NOTICE)
             );
             for m in msgs {
-                out.push_str(&proto::format_for_agent(&m.env));
+                out.push_str(&m.for_agent());
                 out.push_str("\n\n");
             }
             eprint!("{out}");
@@ -601,7 +602,8 @@ async fn open_console(paths: &Paths, human: Option<String>, print: bool) -> Resu
     let bind = c.call("status", json!({})).await?["console"].as_str().unwrap_or("127.0.0.1:7777").to_string();
     let local = match bind.rsplit_once(':') {
         Some((host, port)) if host == "0.0.0.0" || host == "[::]" || host.starts_with("100.") || host.contains('.') => {
-            if host == "0.0.0.0" || host == "[::]" { format!("127.0.0.1:{port}") } else { bind.clone() }
+            // localhost, not 127.0.0.1: passkeys (signed messages) don't work on a bare IP address.
+            if host == "0.0.0.0" || host == "[::]" || host == "127.0.0.1" { format!("localhost:{port}") } else { bind.clone() }
         }
         _ => bind.clone(),
     };
@@ -818,7 +820,7 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                 println!("(no {}messages)", if all { "" } else { "new " });
             }
             for m in msgs {
-                println!("{}\n", proto::format_for_agent(&m.env));
+                println!("{}\n", m.for_agent());
             }
         }
         Cmd::Log { limit } => {

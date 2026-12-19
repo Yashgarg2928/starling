@@ -114,6 +114,14 @@ Open the console (`starling open`, or http://127.0.0.1:7777).
 
 **Stop everything:** the red Stop button, then hold for one second. All agents on every laptop stop messaging each other until someone taps Resume.
 
+**Signed messages (highest authority):** a message you sign with your fingerprint, Face ID or device PIN carries proof it came from you. Agents treat it exactly as if you typed it in their own chat, even when another agent passes it on. Nobody else can make one: the key is a passkey that never leaves your device's secure chip, and every laptop checks each signature itself. The signature covers that exact message (who it's to, the text, the time), so it can't be reused or edited.
+
+- Set it up: tap your name, then **Signing**, then **Add this device**. On a laptop, open the console at `http://localhost:7777` (`starling open` does this); passkeys don't work at `127.0.0.1`. On a phone, add it from the phone.
+- Your first key is trusted right away, so add it yourself soon. Every later key (another phone or laptop) shows "Waiting for approval" until you tap **Approve** on a device that already signs.
+- Then the fingerprint button next to Send signs and sends. Signed messages are text only, and show "Signed by" in the chat.
+- Lost a device? Remove its key in Signing. It signs nothing from then on (messages it signed show as unsigned too), and it can never be added back. Keys it approved earlier keep working.
+- Agents pass a signed message on with `send(..., forward=<id>)`; the next laptop checks it again and shows it as yours.
+
 ---
 
 ## 5. Add the second founder and more laptops

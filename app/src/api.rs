@@ -139,6 +139,25 @@ fn owner_only(c: &Caller) -> Result<()> {
     }
 }
 
+/// A sent message's status for the sender.
+fn status_of(m: &crate::store::StoredMsg) -> String {
+    if m.delivered {
+        "delivered".to_string()
+    } else if let Some(e) = m.error.as_ref().filter(|e| e.starts_with("refused")) {
+        format!("failed: {e}")
+    } else {
+        "queued: the device isn't reachable right now; it will be delivered automatically when it is".to_string()
+    }
+}
+
+/// Signing is personal: a named person signed in as themselves (not an agent, not `me`).
+fn signer_name(who: &str, is_human: bool) -> Result<String> {
+    if !is_human || who == DEFAULT_HUMAN {
+        bail!("signing needs a person signed in as themselves");
+    }
+    Ok(who.to_string())
+}
+
 fn human_only(c: &Caller) -> Result<()> {
     match c {
         Caller::Agent(_) => bail!("only a human can do that"),
@@ -246,15 +265,9 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 bail!("nothing to send: give 'text' and/or 'files'");
             }
             let needs_you = p.get("needs_you").and_then(|v| v.as_bool()).unwrap_or(false);
-            let m = d.send_ex(&who, is_human, &to, &text, s(p, "reply_to"), files, crate::daemon::SendFlags { needs_you, ..Default::default() }).await?;
-            let status = if m.delivered {
-                "delivered".to_string()
-            } else if let Some(e) = m.error.as_ref().filter(|e| e.starts_with("refused")) {
-                format!("failed: {e}")
-            } else {
-                "queued: the device isn't reachable right now; it will be delivered automatically when it is".to_string()
-            };
-            json!({"id": m.env.id, "to": m.env.to, "status": status})
+            let forward = s(p, "forward").filter(|f| !f.is_empty());
+            let m = d.send_ex(&who, is_human, &to, &text, s(p, "reply_to"), files, crate::daemon::SendFlags { needs_you, forward, ..Default::default() }).await?;
+            json!({"id": m.env.id, "to": m.env.to, "status": status_of(&m)})
         }
         "history" | "search_history" | "read_message" => central_history(d, caller, &my_addr, method, p)?,
         "end_thread" => {
@@ -356,6 +369,86 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 .unwrap_or_default();
             d.human_read(&ids).await?;
             json!("ok")
+        }
+        // ---- signed messages (passkeys) ----
+        "sign_prepare" => {
+            let h = signer_name(&who, is_human)?;
+            let (id, challenge) = d.sign_prepare(&h, &s(p, "to").unwrap_or_default(), &s(p, "text").unwrap_or_default(), s(p, "reply_to"))?;
+            let rp = s(p, "rp_id").unwrap_or_default();
+            let creds: Vec<String> = d.store.trusted_keys()?.into_iter().filter(|k| k.human == h && (rp.is_empty() || k.rp_id == rp)).map(|k| k.cred).collect();
+            if creds.is_empty() {
+                bail!("no signing key for you on this device yet: add one (tap your name, then Signing)");
+            }
+            json!({"id": id, "challenge": challenge, "creds": creds})
+        }
+        "send_signed" => {
+            let h = signer_name(&who, is_human)?;
+            let sig: crate::sign::Sig = serde_json::from_value(p.get("sig").cloned().unwrap_or_default()).map_err(|_| anyhow!("missing signature"))?;
+            let m = d.send_signed(&h, &s(p, "id").unwrap_or_default(), sig).await?;
+            json!({"id": m.env.id, "to": m.env.to, "status": status_of(&m)})
+        }
+        "sign_keys" => {
+            let h = signer_name(&who, is_human)?;
+            let trusted: std::collections::HashSet<String> = d.store.trusted_keys()?.into_iter().map(|k| k.cred).collect();
+            let keys: Vec<Value> = d
+                .store
+                .sign_keys()?
+                .into_iter()
+                .map(|(k, _)| {
+                    let mine = k.human == h;
+                    json!({"cred": k.cred, "human": k.human, "label": k.label, "rp_id": k.rp_id, "added_at": k.added_at,
+                           "trusted": trusted.contains(&k.cred), "mine": mine,
+                           "challenge": (mine && !trusted.contains(&k.cred)).then(|| crate::sign::challenge(&crate::sign::key_payload(&k)))})
+                })
+                .collect();
+            json!({"keys": keys})
+        }
+        "sign_key_add" => {
+            // Keys come from a browser (the passkey prompt), signed in as that person.
+            let Caller::Human(_) = caller else { bail!("add signing keys from the console, signed in as yourself") };
+            let h = signer_name(&who, is_human)?;
+            let spki = crate::sign::unb64(&s(p, "spki").unwrap_or_default())?;
+            let k = crate::sign::SignKey {
+                cred: s(p, "cred").unwrap_or_default(),
+                human: h.clone(),
+                pubkey: crate::sign::b64(&crate::sign::spki_to_point(&spki)?),
+                rp_id: s(p, "rp_id").unwrap_or_default(),
+                label: s(p, "label").unwrap_or_default().chars().take(80).collect(),
+                added_at: crate::proto::now_ms(),
+                endorse: None,
+            };
+            d.store.add_sign_key(&k)?;
+            tracing::info!("signing key added for {h} ({})", k.label);
+            d.push_sign_keys().await;
+            let trusted = d.store.trusted_keys()?.iter().any(|x| x.cred == k.cred);
+            json!({"trusted": trusted, "challenge": crate::sign::challenge(&crate::sign::key_payload(&k))})
+        }
+        // Approve one of your new keys with a key you already trust.
+        "sign_key_approve" => {
+            let Caller::Human(_) = caller else { bail!("approve keys from the console, signed in as yourself") };
+            let h = signer_name(&who, is_human)?;
+            let cred = s(p, "cred").unwrap_or_default();
+            let sig: crate::sign::Sig = serde_json::from_value(p.get("sig").cloned().unwrap_or_default()).map_err(|_| anyhow!("missing signature"))?;
+            let (mut k, _) = d.store.sign_keys()?.into_iter().find(|(k, _)| k.cred == cred && k.human == h).ok_or_else(|| anyhow!("no such key of yours"))?;
+            let by = d.store.trusted_keys()?.into_iter().find(|x| x.cred == sig.cred && x.human == h).ok_or_else(|| anyhow!("approve with a key you already trust"))?;
+            crate::sign::verify(&sig, &by, &crate::sign::key_payload(&k))?;
+            k.endorse = Some(sig);
+            d.store.add_sign_key(&k)?;
+            tracing::info!("signing key approved for {h} ({})", k.label);
+            d.push_sign_keys().await;
+            json!({"trusted": d.store.trusted_keys()?.iter().any(|x| x.cred == k.cred)})
+        }
+        "sign_key_rm" => {
+            let h = signer_name(&who, is_human)?;
+            let cred = s(p, "cred").unwrap_or_default();
+            let mine = d.store.sign_keys()?.into_iter().any(|(k, _)| k.cred == cred && k.human == h);
+            if !mine && !matches!(caller, Caller::Owner) {
+                bail!("you can only remove your own keys");
+            }
+            d.store.remove_sign_key(&cred)?;
+            tracing::info!("signing key removed by {h}");
+            d.push_sign_keys().await;
+            json!("removed")
         }
         // What an agent is doing (its transcript, read on its own laptop).
         "work" => {

@@ -102,6 +102,13 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .reply textarea{flex:1;min-height:42px;max-height:140px;padding:10px 12px;border-radius:11px;background:var(--s2);border:1px solid transparent;outline:none;resize:none}
 .reply textarea:focus{border-color:var(--s3)}
 .send{width:42px;height:42px;border-radius:11px;background:var(--text);color:var(--bg);display:grid;place-items:center;flex:0 0 auto}
+.signbtn{width:42px;height:42px;border-radius:11px;border:1px solid var(--line);color:var(--text);display:grid;place-items:center;flex:0 0 auto}
+.signbtn svg{width:21px;height:21px}
+.signed{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;color:var(--green);margin:0 0 4px}
+.signed svg{width:13px;height:13px}
+.fwdq{border-left:2px solid var(--green);padding:4px 0 4px 10px;margin-top:6px}
+.keyrow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.keyrow .mid{flex:1;min-width:0}
 .send svg{width:18px;height:18px}
 .acts{display:flex;gap:4px;margin-top:6px;margin-left:-6px}
 .others{margin:16px 12px;color:var(--dim);font-size:14px}
@@ -364,6 +371,7 @@ function devCookie(){ const d = BASE && localStorage.getItem(DEV_KEY);
 if (BASE) localStorage.setItem('starling_mesh', location.origin + BASE + '/');
 // ============ icons (inline SVG, no emoji) ============
 const IC = {
+  finger:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11v3.5c0 2-.6 3.9-1.7 5.5"/><path d="M8.6 9.2A3.5 3.5 0 0 1 15.5 11v2.5c0 1.6-.2 3.1-.7 4.6"/><path d="M5.6 7.4A7 7 0 0 1 19 11v2c0 .9 0 1.8-.2 2.7"/><path d="M5 11v2.5c0 1.3-.3 2.5-.8 3.6"/><path d="M8.5 13.8c0 1.8-.4 3.5-1.2 5"/></svg>',
   send:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   clip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>',
@@ -827,6 +835,7 @@ function mountThread(v, addr){
     <div class="pend thPend hidden"></div>
     <div class="composer"><button class="clip" data-act="attach" aria-label="Attach a file">${IC.clip}</button>
       <textarea class="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
+      <button class="signbtn ${mySignCreds().length?'':'hidden'}" data-act="tsign" aria-label="Sign and send" title="Sign and send: your fingerprint, face or PIN proves it's you">${IC.finger}</button>
       <button class="send" data-act="tsend" aria-label="Send">${IC.send}</button></div></div>`;
   if (wide() && !v.closest('.tile')) v.querySelector('.back').classList.add('hidden');
   const th = v.querySelector('.thread');
@@ -857,6 +866,88 @@ async function markSeen(addr){
   try{ await api(BASE+'/api/read', {ids}); for (const id of ids){ const m=M.get(id); if (m) m.read = true; } dirty = true; render(); }
   catch(e){} finally{ seeing.delete(addr); }
 }
+// ---------- Signed messages (passkeys: fingerprint, face or device PIN) ----------
+// The private key stays in this device's secure hardware: the laptop only ever sees
+// signatures, and every laptop checks them itself.
+const b64u = buf => { let s=''; for (const c of new Uint8Array(buf)) s += String.fromCharCode(c); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
+const unb64u = s => { s = s.replace(/-/g,'+').replace(/_/g,'/'); s += '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob(s), c=>c.charCodeAt(0)); };
+const signApi = (method, params) => api(BASE+'/api/sign', {method, params});
+const canPasskey = () => !!(window.PublicKeyCredential && navigator.credentials) && !/^[\d.]+$|^\[/.test(location.hostname);
+ui.signKeys = [];
+async function loadSignKeys(){
+  try{ ui.signKeys = (await signApi('sign_keys', {})).keys || []; }catch(e){ ui.signKeys = []; }
+  const show = mySignCreds().length > 0;
+  document.querySelectorAll('.signbtn').forEach(b=>b.classList.toggle('hidden', !show));
+}
+function mySignCreds(){ return canPasskey() ? (ui.signKeys||[]).filter(k=>k.mine && k.trusted && k.rp_id===location.hostname).map(k=>k.cred) : []; }
+function deviceLabel(){ const u = navigator.userAgent;
+  const dev = /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':'Device';
+  const br = /Edg\//.test(u)?'Edge':/Chrome\//.test(u)?'Chrome':/Firefox\//.test(u)?'Firefox':/Safari\//.test(u)?'Safari':'browser';
+  return `${dev} (${br}) on ${location.hostname}`; }
+async function assertWith(challenge, creds){
+  const a = await navigator.credentials.get({publicKey:{challenge: unb64u(challenge), rpId: location.hostname,
+    allowCredentials: creds.map(c=>({type:'public-key', id: unb64u(c)})), userVerification:'required', timeout:60000}});
+  return {cred: b64u(a.rawId), auth: b64u(a.response.authenticatorData), client: b64u(a.response.clientDataJSON), sig: b64u(a.response.signature)};
+}
+async function sendSigned(addr, btn){
+  const th = threadsOf(addr)[0], t = th?.querySelector('.thText'); if (!t) return;
+  const text = t.value.trim(); if (!text) return toast('Write the message, then sign it');
+  if ((ui.files[addr]||[]).length) return toast('Signed messages are text only: send files separately');
+  const q = needs().filter(m=>m.from===addr).pop();
+  btn.disabled = true;
+  try{
+    const p = await signApi('sign_prepare', {to: addr, text, reply_to: q?.id || null, rp_id: location.hostname});
+    const sig = await assertWith(p.challenge, p.creds);
+    const r = await signApi('send_signed', {id: p.id, sig});
+    for (const x of threadsOf(addr)){ const ta = x.querySelector('.thText'); ta.value=''; autosize(ta); } ui.drafts['t'+addr]='';
+    toast(/^failed/.test(r.status) ? r.status : 'Signed and sent'); await refresh();
+  }catch(e){ toast(e.name==='NotAllowedError' ? 'Signing cancelled' : e.message); }
+  finally{ btn.disabled = false; }
+}
+async function addSignKey(btn){
+  if (!canPasskey()) return toast(/^[\d.]+$/.test(location.hostname) ? 'Open the console at localhost (not 127.0.0.1) to use fingerprint signing' : 'This browser cannot use passkeys');
+  btn.disabled = true;
+  try{
+    const me = meName();
+    const c = await navigator.credentials.create({publicKey:{
+      rp:{id: location.hostname, name:'Starling'},
+      user:{id: crypto.getRandomValues(new Uint8Array(16)), name: me, displayName: 'Starling: '+title(me)},
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams:[{type:'public-key', alg:-7}],
+      authenticatorSelection:{authenticatorAttachment:'platform', userVerification:'required', residentKey:'preferred'},
+      attestation:'none', timeout:60000}});
+    if (c.response.getPublicKeyAlgorithm && c.response.getPublicKeyAlgorithm() !== -7) throw new Error('This device made a key type Starling cannot check');
+    const r = await signApi('sign_key_add', {cred: b64u(c.rawId), spki: b64u(c.response.getPublicKey()), rp_id: location.hostname, label: deviceLabel()});
+    await loadSignKeys(); signSheet();
+    toast(r.trusted ? 'Signing is on for this device' : 'Added: now approve it with a device that already signs');
+  }catch(e){ toast(e.name==='NotAllowedError' ? 'Cancelled' : e.message); }
+  finally{ btn.disabled = false; }
+}
+async function approveKey(cred, btn){
+  const k = ui.signKeys.find(x=>x.cred===cred); if (!k?.challenge) return;
+  btn.disabled = true;
+  try{ const sig = await assertWith(k.challenge, mySignCreds()); await signApi('sign_key_approve', {cred, sig}); await loadSignKeys(); signSheet(); toast('Approved'); }
+  catch(e){ toast(e.name==='NotAllowedError' ? 'Cancelled' : e.message); }
+  finally{ btn.disabled = false; }
+}
+function signSheet(){
+  const mine = (ui.signKeys||[]).filter(k=>k.mine), here = mine.find(k=>k.rp_id===location.hostname && k.trusted);
+  const canApprove = mySignCreds().length > 0;
+  const row = k=>`<div class="keyrow"><span class="dot ${k.trusted?'working':'offline'}"></span><div class="mid"><div>${esc(k.label||'Key')}</div>
+      <div class="sub">${k.trusted?'Signs':'Waiting for approval'} &middot; added ${ago(k.added_at)==='now'?'just now':ago(k.added_at)+' ago'}</div></div>
+      ${!k.trusted && canApprove ? `<button class="btn" data-act="key-approve" data-c="${esc(k.cred)}">Approve</button>` : ''}
+      <button class="link" data-act="key-rm" data-c="${esc(k.cred)}">Remove</button></div>`;
+  sheet(`<h2>Signing</h2>
+    <p class="p">A signed message carries proof it came from you: your fingerprint, face or device PIN signs that exact message, and every laptop checks it. Agents treat a signed message as if you typed it in their own chat, whoever delivers it. Nobody else can make one: the key never leaves this device.</p>
+    ${mine.map(row).join('') || '<p class="p">No signing keys yet.</p>'}
+    ${mine.some(k=>!k.trusted) && !canApprove ? '<p class="p">To approve a new key, open Signing on a device that already signs and tap Approve there.</p>' : ''}
+    <div style="margin:14px 0">${here ? '<p class="p">This device can sign: use the fingerprint button next to Send.</p>'
+      : canPasskey() ? `<button class="btn pri" data-act="key-add" style="width:100%;justify-content:center">Add this device</button>
+        <p class="p">${mine.some(k=>k.trusted) ? 'You already have a key, so this one has to be approved with it before it signs.' : 'Your first key is trusted right away. Add it yourself, now: after that, a new key needs your approval with a fingerprint.'}</p>`
+      : `<p class="p">${/^[\d.]+$/.test(location.hostname) ? 'Open the console at http://localhost:'+(location.port||80)+' (not 127.0.0.1) to set up signing on this laptop.' : 'This browser cannot use passkeys.'}</p>`}</div>
+    <div style="display:flex;justify-content:flex-end"><button class="link" data-act="close">Close</button></div>`);
+}
+
 // ---------- Work: what the agent is doing (from its Claude Code transcript) ----------
 function showTab(th, t){
   const addr = th.dataset.addr; ui.tab[addr] = t;
@@ -931,14 +1022,19 @@ function updateThread(v, addr){
     const human = isHuman(m.from) || isHuman(m.to);
     if (!human){
       const other = m.from===addr ? m.to : m.from;
-      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}</div><div class="t txt">${esc(m.body)}</div>${filesHtml(m)}`});
+      const fw2 = m.fwd ? (m.fwd_signed_by ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))}</div><div class="txt">${esc(m.fwd.body)}</div></div>` : '<div class="fwdq sub">A passed-on message whose signature did not check out</div>') : '';
+      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}</div><div class="t txt">${esc(m.body)}</div>${fw2}${filesHtml(m)}`});
       continue;
     }
     const out = isHuman(m.from), hn = local(out ? m.from : m.to);
     const lbl = out ? (isMe(m.from) ? '' : title(hn)) : (local(m.to)==='me' || isMe(m.to) ? '' : 'to ' + title(hn));
     const err = m.error && !m.delivered ? `<div class="err">${/^refused/.test(m.error)?esc(m.error):'Queued: laptop offline'}</div>` : '';
     const need = m.needs_you && !out ? `<div class="needtag">${m.resolved ? 'Asked you' : 'Needs you'}${!m.resolved && toMe(m) ? ` &middot; <button class="link" data-act="done" data-id="${esc(m.id)}">Done</button>` : ''}</div>` : '';
-    items.push({k:m.id, _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
+    const sg = m.signed_by ? `<div class="signed" title="Signed with ${esc(title(m.signed_by))}'s fingerprint or PIN, checked by this laptop">${IC.finger}Signed by ${esc(title(m.signed_by))}</div>` : '';
+    const fw = m.fwd ? (m.fwd_signed_by
+      ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))} to ${esc(local(m.fwd.to))}</div><div class="txt">${esc(m.fwd.body)}</div></div>`
+      : `<div class="fwdq"><div class="sub">A passed-on message whose signature did not check out</div></div>`) : '';
+    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
   }
   if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
   sync(box, items, i=>i.k, i=>i.h);
@@ -1215,7 +1311,8 @@ function accountSheet(){
   sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">${avatar(me,44)}<div><h2>${esc(title(me))}</h2><div class="sub">Signed in on ${esc(S.device)}${S.me.owner?' with the owner token':''}</div></div></div>
     <div id="qrBox"></div>
     <button class="btn" data-act="qr" style="width:100%;justify-content:center;margin-bottom:8px">Sign in on another phone</button>
-    <button class="btn" data-act="notif" style="width:100%;justify-content:center;margin-bottom:14px">Notifications</button>
+    <button class="btn" data-act="notif" style="width:100%;justify-content:center;margin-bottom:8px">Notifications</button>
+    <button class="btn" data-act="signing" style="width:100%;justify-content:center;margin-bottom:14px">Signing</button>
     <div class="sub" style="margin-bottom:4px">Laptops</div>
     ${devs.map(d=>`<div class="row"><span class="dot ${d.online?'working':'offline'}"></span>${esc(d.name)}<span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></div>`).join('')}
     <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="logout">Sign out</button><button class="link" data-act="close">Close</button></div>`);
@@ -1275,6 +1372,11 @@ document.addEventListener('click', async e=>{
     case 'filter': ui.filter = el.dataset.f; render(); break;
     case 'tsend': sendThread(el.closest('.thread').dataset.addr); break;
     case 'tab': showTab(el.closest('.thread'), el.dataset.t); break;
+    case 'tsign': sendSigned(el.closest('.thread').dataset.addr, el); break;
+    case 'signing': signSheet(); break;
+    case 'key-add': addSignKey(el); break;
+    case 'key-approve': approveKey(el.dataset.c, el); break;
+    case 'key-rm': { if (!confirmTap(el)) return; try{ await signApi('sign_key_rm', {cred: el.dataset.c}); await loadSignKeys(); signSheet(); toast('Key removed'); }catch(err){ toast(err.message); } break; }
     case 'allfiles': (ui.allFiles ||= {})[el.dataset.a] = true; for (const th of threadsOf(el.dataset.a)) renderWork(th); break;
     case 'attach': { const k = el.closest('.thread').dataset.addr, p=$('filePick'); p.value=''; p.onchange=()=>{ ui.files[k]=(ui.files[k]||[]).concat([...p.files]); renderPend(k); }; p.click(); break; }
     case 'clearfiles': { const k = el.closest('.thread').dataset.addr; delete ui.files[k]; renderPend(k); break; }
@@ -1444,6 +1546,7 @@ async function boot(){
   onRoute();
   // Poll from the start, even if the first load fails: it retries until the laptop answers.
   cursor = 0; startPolling();
+  loadSignKeys();
   // Knowing whether push is on avoids a wrong "turn on notifications" nudge; never wait long.
   await Promise.race([pushInit().catch(()=>{}), new Promise(r=>setTimeout(r, 3000))]);
   await refresh();

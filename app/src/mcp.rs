@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::{api::Client, paths::Paths, proto::format_for_agent, store::StoredMsg};
+use crate::{api::Client, paths::Paths, store::StoredMsg};
 
 /// Which agent this chat is. Fixed with `--agent`; otherwise the chat joins with the
 /// `join` tool, or is re-attached automatically when a chat that had joined is resumed.
@@ -209,6 +209,7 @@ fn tools() -> Value {
             "text": {"type": "string", "description": "Message text (max 64 KB; send bigger content as a file)"},
             "files": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files to send"},
             "reply_to": {"type": "string", "description": "Id of the message you are replying to"},
+            "forward": {"type": "string", "description": "Pass on a signed message (its id): the receiver's laptop checks the signature again and sees it as that person's own words"},
             "needs_you": {"type": "boolean", "description": "Only for messages to a human: true when you ask them a question or to decide or do something. It goes to their Needs you list until they answer. Leave it off for updates and reports."}},
           "required": ["to"]}},
         {"name": "inbox", "description": "Read your messages (unread by default; marks them read). Files sent to you show their local path once downloaded.",
@@ -317,7 +318,7 @@ fn render_msgs(v: &Value, empty: &str) -> String {
     if msgs.is_empty() {
         return empty.to_string();
     }
-    let mut s: String = msgs.iter().map(|m| format_for_agent(&m.env)).collect::<Vec<_>>().join("\n\n");
+    let mut s: String = msgs.iter().map(|m| m.for_agent()).collect::<Vec<_>>().join("\n\n");
     if let Some(n) = v.get("unread_left").and_then(|n| n.as_i64())
         && n > 0
     {
