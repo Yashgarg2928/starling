@@ -855,7 +855,7 @@ function mountThread(v, addr){
     <div class="pend thPend hidden"></div>
     <div class="composer"><button class="clip" data-act="attach" aria-label="Attach a file">${IC.clip}</button>
       <textarea class="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
-      <button class="signbtn ${mySignCreds().length?'':'hidden'}" data-act="tsign" aria-label="Sign and send" title="Sign and send: your fingerprint, face or PIN proves it's you">${IC.finger}</button>
+      <button class="signbtn" data-act="tsign" aria-label="Sign and send" title="Sign and send: your fingerprint, face or PIN proves it's you">${IC.finger}</button>
       <button class="send" data-act="tsend" aria-label="Send">${IC.send}</button></div></div>`;
   if (wide() && !v.closest('.tile')) v.querySelector('.back').classList.add('hidden');
   const th = v.querySelector('.thread');
@@ -896,8 +896,10 @@ const canPasskey = () => !!(window.PublicKeyCredential && navigator.credentials)
 ui.signKeys = [];
 async function loadSignKeys(){
   try{ ui.signKeys = (await signApi('sign_keys', {})).keys || []; }catch(e){ ui.signKeys = []; }
-  const show = mySignCreds().length > 0;
-  document.querySelectorAll('.signbtn').forEach(b=>b.classList.toggle('hidden', !show));
+  // The sign button always shows; until this device has a signing key, it opens the setup.
+  document.querySelectorAll('.signbtn').forEach(b=>b.title = mySignCreds().length
+    ? "Sign and send: your fingerprint, face or PIN proves it's you"
+    : 'Signed messages: set up your fingerprint, face or PIN first');
 }
 function mySignCreds(){ return canPasskey() ? (ui.signKeys||[]).filter(k=>k.mine && k.trusted && k.rp_id===location.hostname).map(k=>k.cred) : []; }
 function deviceLabel(){ const u = navigator.userAgent;
@@ -911,6 +913,10 @@ async function assertWith(challenge, creds){
 }
 async function sendSigned(addr, btn){
   const th = threadsOf(addr)[0], t = th?.querySelector('.thText'); if (!t) return;
+  if (!mySignCreds().length){
+    if (!canPasskey()) return toast(/^[\d.]+$/.test(location.hostname) ? 'Open the console at localhost (not 127.0.0.1) to use fingerprint signing' : 'This browser cannot use passkeys');
+    signSheet(); return toast('Set up signing once: Add this device. Then the fingerprint button signs and sends.');
+  }
   const text = t.value.trim(); if (!text) return toast('Write the message, then sign it');
   if ((ui.files[addr]||[]).length) return toast('Signed messages are text only: send files separately');
   const q = needs().filter(m=>m.from===addr).pop();
