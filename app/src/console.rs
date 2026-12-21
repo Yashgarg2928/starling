@@ -813,10 +813,27 @@ fn share_reply(r: ApiResult) -> Response {
 
 /// The agents a share can go to (for the Shortcut's list).
 async fn share_agents(State(d): State<Arc<Daemon>>, headers: HeaderMap) -> Response {
-    share_reply(share_caller(&d, &headers).map(|k| {
+    let r = share_caller(&d, &headers).map(|k| {
         let (agents, central) = share_agent_list(&d, &k.human);
+        info!("share: agent list for {} ({}), {} agents", k.human, k.label, agents.len());
         Json(json!({"agents": agents, "default": central, "human": k.human}))
-    }))
+    });
+    if let Err((code, msg)) = &r {
+        warn!("share: agent list refused ({code}): {msg} [{}]", share_client(&headers));
+    }
+    share_reply(r)
+}
+
+/// For the log: which app called, and whether a key was given at all (never the key).
+fn share_client(headers: &HeaderMap) -> String {
+    let ua: String = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("?").chars().take(60).collect();
+    let auth = match headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        None => "no key",
+        Some(v) if v.starts_with("Bearer starling-share-") => "a share key",
+        Some(v) if v.trim().is_empty() || v.trim() == "Bearer" => "an empty key",
+        Some(_) => "something that isn't a share key",
+    };
+    format!("{auth}, {ua}")
 }
 
 /// Where a share goes: an agent@device address, a bare agent name (looked up across the
@@ -852,7 +869,13 @@ fn is_url(t: &str) -> bool {
 /// Receive a share: multipart form fields `to`, `note`, `text` (also `url`, `title`) and
 /// files; or JSON {to, note, text}. Sent as the key's human, via="share key: <label>".
 async fn share(State(d): State<Arc<Daemon>>, headers: HeaderMap, req: axum::extract::Request) -> Response {
-    share_reply(share_in(d, headers, req).await)
+    let ct: String = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("none").chars().take(40).collect();
+    let client = share_client(&headers);
+    let r = share_in(d, headers, req).await;
+    if let Err((code, msg)) = &r {
+        warn!("share refused ({code}): {msg} [{client}, body {ct}]");
+    }
+    share_reply(r)
 }
 
 async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Request) -> ApiResult {
@@ -940,10 +963,23 @@ async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Reques
         }
     } else {
         let bytes = axum::body::to_bytes(req.into_body(), 1 << 20).await.map_err(|_| bad("too big: send files as multipart/form-data".into()))?;
-        let v: Value = serde_json::from_slice(&bytes).map_err(|_| bad("send multipart/form-data or JSON".into()))?;
-        let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-        (to, note, title) = (g("to"), g("note"), g("title"));
-        texts.extend(["text", "url"].iter().map(|k| g(k)));
+        if ct.starts_with("application/json") || bytes.first() == Some(&b'{') {
+            let v: Value = serde_json::from_slice(&bytes).map_err(|_| bad("couldn't read the JSON".into()))?;
+            let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            (to, note, title) = (g("to"), g("note"), g("title"));
+            texts.extend(["text", "url"].iter().map(|k| g(k)));
+        } else {
+            // A form without files (Apple Shortcuts sends these URL-encoded).
+            for (k, v) in form_decode(&bytes) {
+                match k.as_str() {
+                    "to" => to = v,
+                    "note" => note = v,
+                    "title" => title = v,
+                    "text" | "url" => texts.push(v),
+                    _ => {}
+                }
+            }
+        }
     }
     let mut texts: Vec<String> = texts.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
     texts.dedup();
@@ -1000,4 +1036,51 @@ async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Reques
     let short = m.env.to.split('@').next().unwrap_or("").to_string();
     info!("share from {} ({}) to {} ({n} file(s))", key.human, key.label, m.env.to);
     Ok(Json(json!({"id": m.env.id, "to": m.env.to, "message": format!("Sent to {short}")})))
+}
+
+/// application/x-www-form-urlencoded pairs.
+fn form_decode(b: &[u8]) -> Vec<(String, String)> {
+    fn hex(c: u8) -> Option<u8> {
+        (c as char).to_digit(16).map(|d| d as u8)
+    }
+    fn dec(s: &[u8]) -> String {
+        let mut out = Vec::with_capacity(s.len());
+        let mut i = 0;
+        while i < s.len() {
+            match s[i] {
+                b'+' => {
+                    out.push(b' ');
+                    i += 1;
+                }
+                b'%' if i + 2 < s.len() && hex(s[i + 1]).is_some() && hex(s[i + 2]).is_some() => {
+                    out.push(hex(s[i + 1]).unwrap_or(0) * 16 + hex(s[i + 2]).unwrap_or(0));
+                    i += 3;
+                }
+                c => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    b.split(|c| *c == b'&')
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.iter().position(|c| *c == b'=') {
+            Some(i) => (dec(&p[..i]), dec(&p[i + 1..])),
+            None => (dec(p), String::new()),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod share_tests {
+    #[test]
+    fn form_decoding() {
+        let v = super::form_decode(b"to=luffy%40mac&note=look+at+this&text=https%3A%2F%2Fwww.instagram.com%2Freel%2Fx%2F%3Figsh%3D1&bad=%zz%4");
+        assert_eq!(v[0], ("to".into(), "luffy@mac".into()));
+        assert_eq!(v[1], ("note".into(), "look at this".into()));
+        assert_eq!(v[2].1, "https://www.instagram.com/reel/x/?igsh=1");
+        assert_eq!(v[3].1, "%zz%4");
+    }
 }
