@@ -34,6 +34,9 @@ const PAGE: &str = include_str!("console.html");
 const SW: &str = include_str!("sw.js");
 const ICON: &[u8] = include_bytes!("icon.png");
 const COOKIE: &str = "starling_session";
+/// The "Share to Starling" Apple Shortcut (signed). It holds no key or address: it asks
+/// for the person's share code when they add it.
+const SHORTCUT: &[u8] = include_bytes!("share.shortcut");
 
 pub async fn serve(d: Arc<Daemon>) -> anyhow::Result<()> {
     let bind = match std::env::var("STARLING_CONSOLE_BIND") {
@@ -71,6 +74,21 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/upload", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/api/file", get(file))
         .route("/api/admin", post(admin))
+        .route("/api/share", post(share).layer(DefaultBodyLimit::max(SHARE_MAX_BYTES + (1 << 20))))
+        .route("/api/share/agents", get(share_agents))
+        .route("/api/share-keys", post(share_keys))
+        // Without the service worker (not installed yet) a share lands here: just open the app.
+        .route("/share-target", post(|| async { (StatusCode::SEE_OTHER, [(header::LOCATION, "./")]) }))
+        .route("/share.shortcut", get(|| async {
+            (
+                [
+                    (header::CONTENT_TYPE, "application/octet-stream"),
+                    (header::CONTENT_DISPOSITION, "attachment; filename=\"Share to Starling.shortcut\""),
+                    (header::CACHE_CONTROL, "no-cache"),
+                ],
+                SHORTCUT,
+            )
+        }))
         .route("/sw.js", get(service_worker))
         .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], ICON) }))
         .route("/api/push", get(push_get))
@@ -523,7 +541,7 @@ fn mime(name: &str) -> &'static str {
 async fn manifest() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "application/manifest+json")],
-        r##"{"name":"Starling","short_name":"Starling","display":"standalone","background_color":"#0b0d12","theme_color":"#0b0d12","start_url":"./","scope":"./","icons":[{"src":"icon.png","sizes":"180x180","type":"image/png"}]}"##,
+        r##"{"name":"Starling","short_name":"Starling","display":"standalone","background_color":"#0b0d12","theme_color":"#0b0d12","start_url":"./","scope":"./","icons":[{"src":"icon.png","sizes":"180x180","type":"image/png"}],"share_target":{"action":"share-target","method":"POST","enctype":"multipart/form-data","params":{"title":"title","text":"text","url":"url","files":[{"name":"files","accept":["*/*"]}]}}}"##,
     )
 }
 
@@ -706,7 +724,280 @@ async fn push_test(State(d): State<Arc<Daemon>>, method: Method, headers: Header
         needs_you: false,
         sig: None,
         fwd: None,
+        via: None,
     };
     let n = d.push_to_human(&me, &env, Some("Notifications work. You'll get one when an agent needs you.")).await.map_err(err)?;
     Ok(Json(json!({"sent": n})))
+}
+
+// ---------------------------------------------------------------------------
+// Share to Starling: other apps' Share menus (an Apple Shortcut, or a script) send here
+// with a share key. A key only sends messages as its human, each marked
+// via="share key: <device>" so agents know it didn't come from the console, and it is
+// capped in size and rate. Keys are made and removed in the console (synced as hashes).
+// ---------------------------------------------------------------------------
+
+const SHARE_MAX_BYTES: usize = 500 * 1024 * 1024;
+const SHARE_MAX_FILES: usize = 20;
+const SHARE_PER_MIN: usize = 20;
+const SHARE_PER_DAY: usize = 300;
+
+/// Make, list or remove share keys (the signed-in person's own).
+async fn share_keys(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<AdminBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    if !["share_keys", "share_key_new", "share_key_rm"].contains(&b.method.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
+    }
+    Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
+}
+
+fn share_caller(d: &Daemon, headers: &HeaderMap) -> Result<crate::proto::ShareKey, ApiErr> {
+    let unauth = || (StatusCode::UNAUTHORIZED, "This share key isn't recognised (it may have been removed). Make a new one in Starling: your name, then Share from other apps.".to_string());
+    let tok = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| t.starts_with("starling-share-"))
+        .ok_or_else(unauth)?;
+    let k = d.store.share_key(&hash_token(tok)).map_err(err)?.ok_or_else(unauth)?;
+    if !d.is_human(&k.human) {
+        return Err(unauth());
+    }
+    Ok(k)
+}
+
+/// At most SHARE_PER_MIN shares a minute and SHARE_PER_DAY a day per key (per laptop).
+fn share_rate(hash: &str) -> Result<(), ApiErr> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static HITS: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();
+    let now = now_ms();
+    let mut m = HITS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    m.retain(|_, v| {
+        v.retain(|t| now - t < 86_400_000);
+        !v.is_empty()
+    });
+    let v = m.entry(hash.to_string()).or_default();
+    if v.iter().filter(|t| now - **t < 60_000).count() >= SHARE_PER_MIN {
+        return Err((StatusCode::TOO_MANY_REQUESTS, format!("Too many shares: at most {SHARE_PER_MIN} a minute. Try again in a minute.")));
+    }
+    if v.len() >= SHARE_PER_DAY {
+        return Err((StatusCode::TOO_MANY_REQUESTS, format!("Too many shares today (at most {SHARE_PER_DAY} a day for one share key).")));
+    }
+    v.push(now);
+    Ok(())
+}
+
+/// Every agent in the mesh, the person's central AI first.
+fn share_agent_list(d: &Daemon, human: &str) -> (Vec<String>, Option<String>) {
+    let mut all: Vec<String> = d.store.agents().unwrap_or_default().into_iter().map(|a| format!("{}@{}", a.name, d.name)).collect();
+    all.extend(d.store.remote_agents().unwrap_or_default().into_iter().map(|r| r.addr));
+    all.sort();
+    all.dedup();
+    let central = d.store.central(human).ok().flatten();
+    if let Some(c) = &central {
+        all.retain(|a| a != c);
+        all.insert(0, c.clone());
+    }
+    (all, central)
+}
+
+/// Errors as JSON {"message"} too: the Shortcut shows `message` whatever happened.
+fn share_reply(r: ApiResult) -> Response {
+    match r {
+        Ok(j) => j.into_response(),
+        Err((code, msg)) => (code, Json(json!({"error": msg, "message": msg}))).into_response(),
+    }
+}
+
+/// The agents a share can go to (for the Shortcut's list).
+async fn share_agents(State(d): State<Arc<Daemon>>, headers: HeaderMap) -> Response {
+    share_reply(share_caller(&d, &headers).map(|k| {
+        let (agents, central) = share_agent_list(&d, &k.human);
+        Json(json!({"agents": agents, "default": central, "human": k.human}))
+    }))
+}
+
+/// Where a share goes: an agent@device address, a bare agent name (looked up across the
+/// mesh), a human's name, or nothing for the person's central AI.
+fn share_target(d: &Daemon, human: &str, to: &str) -> Result<String, ApiErr> {
+    let bad = |m: String| (StatusCode::BAD_REQUEST, m);
+    let to = to.split_whitespace().next().unwrap_or("").trim();
+    if to.is_empty() || to == "default" {
+        return d
+            .store
+            .central(human)
+            .ok()
+            .flatten()
+            .ok_or_else(|| bad("Pick an agent to send to (you haven't chosen a central AI in Starling).".into()));
+    }
+    if to.contains('@') || d.is_human(to) {
+        return Ok(to.to_string());
+    }
+    let (all, _) = share_agent_list(d, human);
+    let hits: Vec<&String> = all.iter().filter(|a| a.split('@').next() == Some(to)).collect();
+    match hits.as_slice() {
+        [one] => Ok(one.to_string()),
+        [] => Err(bad(format!("No agent called {to:?} in your Starling."))),
+        _ => Err(bad(format!("More than one agent is called {to:?}: use agent@device."))),
+    }
+}
+
+fn is_url(t: &str) -> bool {
+    let t = t.trim();
+    (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace)
+}
+
+/// Receive a share: multipart form fields `to`, `note`, `text` (also `url`, `title`) and
+/// files; or JSON {to, note, text}. Sent as the key's human, via="share key: <label>".
+async fn share(State(d): State<Arc<Daemon>>, headers: HeaderMap, req: axum::extract::Request) -> Response {
+    share_reply(share_in(d, headers, req).await)
+}
+
+async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Request) -> ApiResult {
+    use axum::extract::FromRequest;
+    let key = share_caller(&d, &headers)?;
+    share_rate(&key.hash)?;
+    let bad = |m: String| (StatusCode::BAD_REQUEST, m);
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let (mut to, mut note, mut title) = (String::new(), String::new(), String::new());
+    let mut texts: Vec<String> = Vec::new();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    let dir = d.paths.uploads().join(ulid::Ulid::generate().to_string());
+    let cleanup = |dir: &std::path::Path| {
+        let _ = std::fs::remove_dir_all(dir);
+    };
+    if ct.starts_with("multipart/form-data") {
+        let mut mp = axum::extract::Multipart::from_request(req, &()).await.map_err(|e| bad(e.body_text()))?;
+        let mut total = 0usize;
+        loop {
+            let field = match mp.next_field().await {
+                Ok(Some(f)) => f,
+                Ok(None) => break,
+                Err(e) => {
+                    cleanup(&dir);
+                    return Err(bad(format!("couldn't read the share: {}", e.body_text())));
+                }
+            };
+            let name = field.name().unwrap_or("").to_string();
+            if let Some(fname) = field.file_name().map(str::to_string).filter(|_| !["to", "note", "text", "url", "title"].contains(&name.as_str())) {
+                if files.len() >= SHARE_MAX_FILES {
+                    cleanup(&dir);
+                    return Err(bad(format!("Too many files: at most {SHARE_MAX_FILES} in one share.")));
+                }
+                std::fs::create_dir_all(&dir).map_err(|e| err(e.into()))?;
+                let mut safe = crate::paths::safe_file_name(&fname);
+                if safe.is_empty() {
+                    safe = format!("shared-{}", files.len() + 1);
+                }
+                if files.iter().any(|f| f.file_name().and_then(|n| n.to_str()) == Some(safe.as_str())) {
+                    safe = format!("{}-{safe}", files.len() + 1);
+                }
+                let path = dir.join(&safe);
+                let mut f = tokio::fs::File::create(&path).await.map_err(|e| err(e.into()))?;
+                let mut field = field;
+                loop {
+                    match field.chunk().await {
+                        Ok(Some(chunk)) => {
+                            total += chunk.len();
+                            if total > SHARE_MAX_BYTES {
+                                drop(f);
+                                cleanup(&dir);
+                                return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("Too big: at most {} MB in one share.", SHARE_MAX_BYTES >> 20)));
+                            }
+                            f.write_all(&chunk).await.map_err(|e| err(e.into()))?;
+                        }
+                        Ok(None) => break,
+                        Err(e) => {
+                            drop(f);
+                            cleanup(&dir);
+                            return Err(bad(format!("upload interrupted: {}", e.body_text())));
+                        }
+                    }
+                }
+                f.flush().await.map_err(|e| err(e.into()))?;
+                files.push(path);
+            } else {
+                let mut field = field;
+                let mut raw: Vec<u8> = Vec::new();
+                while let Some(chunk) = field.chunk().await.map_err(|e| bad(e.body_text()))? {
+                    raw.extend_from_slice(&chunk);
+                    if raw.len() > 1 << 20 {
+                        cleanup(&dir);
+                        return Err(bad(format!("The {name:?} field is too long: send long text as a file.")));
+                    }
+                }
+                let v = String::from_utf8_lossy(&raw).into_owned();
+                match name.as_str() {
+                    "to" => to = v,
+                    "note" => note = v,
+                    "title" => title = v,
+                    "text" | "url" => texts.push(v),
+                    _ => {}
+                }
+            }
+        }
+    } else {
+        let bytes = axum::body::to_bytes(req.into_body(), 1 << 20).await.map_err(|_| bad("too big: send files as multipart/form-data".into()))?;
+        let v: Value = serde_json::from_slice(&bytes).map_err(|_| bad("send multipart/form-data or JSON".into()))?;
+        let g = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        (to, note, title) = (g("to"), g("note"), g("title"));
+        texts.extend(["text", "url"].iter().map(|k| g(k)));
+    }
+    let mut texts: Vec<String> = texts.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    texts.dedup();
+    // An app that shares one thing as both text and a file: keep the text.
+    if files.len() == 1 && !texts.is_empty() {
+        let f = &files[0];
+        let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let same_text = ext == "txt" && std::fs::read_to_string(f).map(|c| texts.contains(&c.trim().to_string())).unwrap_or(false);
+        let page = ["html", "htm", "webarchive"].contains(&ext.as_str()) && texts.iter().any(|t| is_url(t));
+        if same_text || page {
+            files.clear();
+            cleanup(&dir);
+        }
+    }
+    let note: String = note.trim().chars().take(4000).collect();
+    let title = title.trim();
+    let mut parts: Vec<String> = Vec::new();
+    if !note.is_empty() {
+        parts.push(note);
+    }
+    if !title.is_empty() && !texts.iter().any(|t| t.contains(title)) {
+        parts.push(title.to_string());
+    }
+    parts.extend(texts);
+    let mut body = parts.join("\n\n");
+    // Very long text goes as a file instead.
+    if body.len() > crate::proto::MAX_BODY - 1024 {
+        std::fs::create_dir_all(&dir).map_err(|e| err(e.into()))?;
+        let path = dir.join("shared-text.txt");
+        std::fs::write(&path, &body).map_err(|e| err(e.into()))?;
+        files.push(path);
+        body = "Shared a long text (attached).".to_string();
+    }
+    if body.is_empty() && files.is_empty() {
+        cleanup(&dir);
+        return Err(bad("Nothing to share.".into()));
+    }
+    let target = match share_target(&d, &key.human, &to) {
+        Ok(t) => t,
+        Err(e) => {
+            cleanup(&dir);
+            return Err(e);
+        }
+    };
+    let flags = crate::daemon::SendFlags { via: Some(format!("share key: {}", key.label)), ..Default::default() };
+    let n = files.len();
+    let m = match d.send_ex(&key.human, true, &target, &body, None, files, flags).await {
+        Ok(m) => m,
+        Err(e) => {
+            cleanup(&dir);
+            return Err(err(e));
+        }
+    };
+    let short = m.env.to.split('@').next().unwrap_or("").to_string();
+    info!("share from {} ({}) to {} ({n} file(s))", key.human, key.label, m.env.to);
+    Ok(Json(json!({"id": m.env.id, "to": m.env.to, "message": format!("Sent to {short}")})))
 }

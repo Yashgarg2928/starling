@@ -282,6 +282,59 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             json!({"id": m.env.id, "to": m.env.to, "status": status_of(&m)})
         }
         "history" | "search_history" | "read_message" => central_history(d, caller, &my_addr, method, p)?,
+        // ---------- share keys: sending from other apps' Share menus (an Apple Shortcut) ----------
+        "share_keys" => {
+            let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can see share keys"))?);
+            let keys: Vec<Value> = d
+                .store
+                .share_keys()?
+                .into_iter()
+                .filter(|k| &k.human == h && !k.revoked)
+                .map(|k| json!({"id": k.hash[..16].to_string(), "label": k.label, "created_at": k.created_at}))
+                .collect();
+            json!({"keys": keys})
+        }
+        "share_key_new" => {
+            let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can make a share key"))?);
+            let label: String = s(p, "label").unwrap_or_default().chars().filter(|c| !c.is_control()).take(60).collect();
+            let label = if label.trim().is_empty() { "Device".to_string() } else { label.trim().to_string() };
+            // Where the device will send to: the phone relay (works from anywhere), else this console.
+            let base = match d.relay_base() {
+                Some(b) => b,
+                None => {
+                    let o = s(p, "origin").unwrap_or_default();
+                    let o = o.trim_end_matches('/');
+                    if !(o.starts_with("http://") || o.starts_with("https://")) || o.len() > 200 {
+                        bail!("no phone relay is set up, and no console address was given");
+                    }
+                    o.to_string()
+                }
+            };
+            let key = format!("starling-share-{}", crate::paths::new_token());
+            let now = now_ms();
+            let k = crate::proto::ShareKey { hash: crate::proto::hash_token(&key), human: h.to_string(), label: label.clone(), created_at: now, revoked: false, updated_at: now };
+            if !d.store.merge_share_key(&k)? {
+                bail!("couldn't save the share key");
+            }
+            d.push_share_keys().await;
+            tracing::info!("share key made for {h} ({label})");
+            json!({"code": format!("{base}|{key}"), "label": label})
+        }
+        "share_key_rm" => {
+            let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can remove a share key"))?);
+            let id = s(p, "id").unwrap_or_default();
+            let mut k = d
+                .store
+                .share_keys()?
+                .into_iter()
+                .find(|k| &k.human == h && !k.revoked && id.len() >= 8 && k.hash.starts_with(&id))
+                .ok_or_else(|| anyhow!("no such share key"))?;
+            k.revoked = true;
+            k.updated_at = now_ms();
+            d.store.merge_share_key(&k)?;
+            d.push_share_keys().await;
+            json!("removed")
+        }
         "end_thread" => {
             let Caller::Agent(a) = caller else { bail!("only agents end conversations") };
             let id = s(p, "reply_to").or_else(|| s(p, "id")).ok_or_else(|| anyhow!("give reply_to: the id of the last message"))?;

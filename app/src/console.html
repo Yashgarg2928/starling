@@ -111,6 +111,11 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .signed svg{width:13px;height:13px}
 .fwdq{border-left:2px solid var(--green);padding:4px 0 4px 10px;margin-top:6px}
 .keyrow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.via{font-size:11.5px;font-weight:600;color:var(--dim);margin:0 0 4px}
+.codebox{width:100%;min-height:64px;padding:10px 12px;border-radius:12px;background:var(--s2);border:1px solid var(--line);font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;resize:none;outline:none}
+.steps{margin:12px 0 0;padding-left:20px;color:var(--dim);font-size:14px}
+.steps li{margin:0 0 6px}
+.shitem{padding:8px 12px;border-radius:10px;background:var(--s2);margin:0 0 6px;font-size:14px;word-break:break-all}
 .keyrow .mid{flex:1;min-width:0}
 .send svg{width:18px;height:18px}
 .acts{display:flex;gap:4px;margin-top:6px;margin-left:-6px}
@@ -638,6 +643,9 @@ $('lgForm').addEventListener('submit', async ()=>{
 function go(v, addr){ const h = v==='thread' ? '#/a/'+encodeURIComponent(addr) : '#/'+v; if(location.hash===h) onRoute(); else location.hash=h; }
 function onRoute(){
   const h = location.hash;
+  const sh = h.match(/^#\/share\/([\w-]+)$/);
+  if (sh){ history.replaceState(null, '', location.pathname + '#/agents'); route = {v:'agents'}; mounted = null; render();
+    const open = ()=> S ? shareComposeSheet(sh[1]) : setTimeout(open, 300); open(); return; }
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
   else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','setup'].includes(v)?v:'agents'}; }
@@ -974,6 +982,84 @@ function signSheet(){
     <div style="display:flex;justify-content:flex-end"><button class="link" data-act="close">Close</button></div>`);
 }
 
+// ---------- Share from other apps ----------
+// iPhone/iPad/Mac: an Apple Shortcut in the Share menu, with a share key (made here, shown
+// once). Android/Windows: the installed Starling app itself appears in the Share menu.
+function viaText(v){ const m = /^share key: (.*)$/.exec(v||''); return m ? 'Shared from ' + m[1] : 'Via ' + v; }
+const skApi = (method, params) => api(BASE+'/api/share-keys', {method, params: params||{}});
+async function shareKeysSheet(made){
+  let keys = [];
+  try{ keys = (await skApi('share_keys')).keys || []; }catch(e){ return toast(e.message); }
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  sheet(`<h2>Share from other apps</h2>
+    <p class="p">Send a link, text, photo or file to any agent from another app's Share menu. Agents see these as shared by you from that device, and check with you before anything risky.</p>
+    ${made ? `<div class="sub" style="margin-bottom:6px">Share code for ${esc(made.label)}. Shown once: copy it now.</div>
+      <textarea class="codebox" id="skCode" readonly>${esc(made.code)}</textarea>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" data-act="sk-copy">Copy code</button>${touchApple() ? '<button class="btn" data-act="sk-get">Get the Shortcut</button>' : `<a class="btn" href="${BASE}/share.shortcut" download="Share to Starling.shortcut">Get the Shortcut</a>`}</div>
+      <ol class="steps"><li>Copy the code.</li><li>${touchApple() ? 'Tap Get the Shortcut, then choose Shortcuts (or Save to Files and open it from there).' : 'Click Get the Shortcut and open the downloaded file.'} Then tap Add Shortcut.</li><li>When it asks, paste the code.</li><li>In any app, tap Share, then Share to Starling. Pick an agent and add a note if you like.</li><li>The first time, tap Allow so it can reach Starling.</li></ol>
+      <p class="p" style="margin-top:8px">Don't see it in the Share menu? Scroll the app row to the end, tap More (or Edit Actions) and turn on Share to Starling.</p>` : ''}
+    <div class="sub" style="margin:4px 0">Devices that can share</div>
+    ${keys.map(k=>`<div class="keyrow"><span class="dot working"></span><div class="mid"><div>${esc(k.label)}</div><div class="sub">added ${ago(k.created_at)==='now'?'just now':ago(k.created_at)+' ago'}</div></div><button class="link" data-act="sk-rm" data-id="${esc(k.id)}">Remove</button></div>`).join('') || '<p class="p">None yet.</p>'}
+    ${made ? '' : `<div style="margin:14px 0 4px"><input class="field" id="skLabel" maxlength="40" placeholder="Device name, e.g. iPhone" value="${apple ? (/iPhone/.test(navigator.userAgent)?'iPhone':/iPad/.test(navigator.userAgent)?'iPad':'Mac') : ''}">
+      <button class="btn pri" data-act="sk-new" style="width:100%;justify-content:center;margin-top:8px">Add an iPhone, iPad or Mac</button></div>
+      <p class="p" style="margin-top:8px">Android or Windows: install Starling as an app (browser menu, Install or Add to Home screen). It then shows up in the Share menu by itself, no code needed.</p>`}
+    <div style="display:flex;justify-content:flex-end"><button class="link" data-act="close">Close</button></div>`);
+}
+const touchApple = () => /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// iPhone/iPad: hand the file to the Share menu (opens in Shortcuts). The file is fetched
+// first, so the tap still counts as the person's own when the menu opens.
+let scFile = null;
+async function loadShortcutFile(){ if (scFile) return scFile; const r = await fetch(BASE+'/share.shortcut'); if (!r.ok) throw new Error('Could not get the Shortcut'); scFile = new File([await r.blob()], 'Share to Starling.shortcut', {type:'application/octet-stream'}); return scFile; }
+async function getShortcut(){
+  try{
+    const f = scFile || await loadShortcutFile();
+    if (navigator.canShare && navigator.canShare({files:[f]})) await navigator.share({files:[f]});
+    else location.href = BASE + '/share.shortcut';
+  }catch(e){ if (e.name !== 'AbortError') location.href = BASE + '/share.shortcut'; }
+}
+async function newShareKey(btn){
+  const label = ($('skLabel')?.value||'').trim(); if (!label) return $('skLabel')?.focus();
+  btn.disabled = true;
+  try{ const r = await skApi('share_key_new', {label, origin: location.origin + BASE}); shareKeysSheet(r); loadShortcutFile().catch(()=>{}); }
+  catch(e){ toast(e.message); btn.disabled = false; }
+}
+
+// Something shared to the installed app (Android/Windows): the service worker keeps it in
+// the Cache API until it is sent from here, under #/share/<id>.
+async function sharedItem(id){
+  const c = await caches.open('starling-share'), r = await c.match(`share/${id}/meta`);
+  if (!r) return null;
+  const meta = await r.json(), files = [];
+  for (const f of meta.files||[]){ const b = await c.match(`share/${id}/f${f.i}`); if (b) files.push(new File([await b.blob()], f.name, {type: f.type})); }
+  return {meta, files};
+}
+async function dropShared(id){ try{ const c = await caches.open('starling-share'); for (const k of await c.keys()) if (k.url.includes(`/share/${id}/`)) await c.delete(k); }catch{} }
+async function shareComposeSheet(id){
+  const it = await sharedItem(id).catch(()=>null);
+  if (!it){ toast('Nothing to share'); return go('agents'); }
+  ui.shared = {id, ...it};
+  const m = it.meta, text = [m.title, m.text, m.url].filter(Boolean).filter((t,i,a)=>a.indexOf(t)===i);
+  const list = agents(), central = S?.central?.agent;
+  const ordered = central ? [...list.filter(a=>a.address===central), ...list.filter(a=>a.address!==central)] : list;
+  sheet(`<h2>Share to Starling</h2>
+    ${text.map(t=>`<div class="shitem">${esc(t)}</div>`).join('')}${it.files.map(f=>`<div class="shitem">${esc(f.name)}</div>`).join('')}
+    <select class="field" id="shTo" style="margin-top:8px">${ordered.map(a=>`<option value="${esc(a.address)}">${esc(local(a.address))} (${esc(a.device)})${a.address===central?' - central AI':''}</option>`).join('')}</select>
+    <textarea class="sheetta" id="shNote" placeholder="Add a note (optional)"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="sh-send">Send</button></div>`);
+}
+async function sendShared(btn){
+  const sh = ui.shared; if (!sh) return;
+  const to = $('shTo').value, note = $('shNote').value.trim(), m = sh.meta;
+  const text = [note, ...[m.title, m.text, m.url].filter(Boolean).filter((t,i,a)=>a.indexOf(t)===i)].filter(Boolean).join('\n\n');
+  if (!to) return toast('Pick an agent');
+  btn.disabled = true;
+  try{
+    if (sh.files.length){ for (let i=0;i<sh.files.length;i++) await upload(to, sh.files[i], i===0?text:''); }
+    else { const r = await api(BASE+'/api/send', {to, text}); if (/^failed/.test(r.status)) throw new Error(r.status); }
+    await dropShared(sh.id); ui.shared = null; closeSheet(); toast('Sent to '+local(to)); go('thread', to); refresh();
+  }catch(e){ toast(e.message); btn.disabled = false; }
+}
+
 // ---------- Work: what the agent is doing (from its Claude Code transcript) ----------
 function showTab(th, t){
   const addr = th.dataset.addr; ui.tab[addr] = t;
@@ -1066,11 +1152,12 @@ function updateThread(v, addr){
     const lbl = out ? (isMe(m.from) ? '' : title(hn)) : (local(m.to)==='me' || isMe(m.to) ? '' : 'to ' + title(hn));
     const err = m.error && !m.delivered ? `<div class="err">${/^refused/.test(m.error)?esc(m.error):'Queued: laptop offline'}</div>` : '';
     const need = m.needs_you && !out ? `<div class="needtag">${m.resolved ? 'Asked you' : 'Needs you'}${!m.resolved && toMe(m) ? ` &middot; <button class="link" data-act="done" data-id="${esc(m.id)}">Done</button>` : ''}</div>` : '';
+    const vi = m.via && !m.signed_by ? `<div class="via" title="Sent with a share key from another app's Share menu, not from the console">${esc(viaText(m.via))}</div>` : '';
     const sg = m.signed_by ? `<div class="signed" title="Signed with ${esc(title(m.signed_by))}'s fingerprint or PIN, checked by this laptop">${IC.finger}Signed by ${esc(title(m.signed_by))}</div>` : '';
     const fw = m.fwd ? (m.fwd_signed_by
       ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))} to ${esc(local(m.fwd.to))}</div><div class="txt">${esc(m.fwd.body)}</div></div>`
       : `<div class="fwdq"><div class="sub">A passed-on message whose signature did not check out</div></div>`) : '';
-    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
+    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
   }
   if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
   sync(box, items, i=>i.k, i=>i.h);
@@ -1348,7 +1435,8 @@ function accountSheet(){
     <div id="qrBox"></div>
     <button class="btn" data-act="qr" style="width:100%;justify-content:center;margin-bottom:8px">Sign in on another phone</button>
     <button class="btn" data-act="notif" style="width:100%;justify-content:center;margin-bottom:8px">Notifications</button>
-    <button class="btn" data-act="signing" style="width:100%;justify-content:center;margin-bottom:14px">Signing</button>
+    <button class="btn" data-act="signing" style="width:100%;justify-content:center;margin-bottom:8px">Signing</button>
+    <button class="btn" data-act="sharing" style="width:100%;justify-content:center;margin-bottom:14px">Share from other apps</button>
     <div class="sub" style="margin-bottom:4px">Laptops</div>
     ${devs.map(d=>`<div class="row"><span class="dot ${d.online?'working':'offline'}"></span>${esc(d.name)}<span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></div>`).join('')}
     <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="logout">Sign out</button><button class="link" data-act="close">Close</button></div>`);
@@ -1410,6 +1498,12 @@ document.addEventListener('click', async e=>{
     case 'tab': showTab(el.closest('.thread'), el.dataset.t); break;
     case 'tsign': sendSigned(el.closest('.thread').dataset.addr, el); break;
     case 'signing': signSheet(); break;
+    case 'sharing': shareKeysSheet(); break;
+    case 'sk-new': newShareKey(el); break;
+    case 'sk-get': getShortcut(); break;
+    case 'sk-copy': { const t=$('skCode'); t.select(); try{ await navigator.clipboard.writeText(t.value); toast('Copied'); }catch{ document.execCommand('copy'); toast('Copied'); } break; }
+    case 'sk-rm': { if (!confirmTap(el)) return; try{ await skApi('share_key_rm', {id: el.dataset.id}); shareKeysSheet(); toast('Removed: that device can no longer share'); }catch(err){ toast(err.message); } break; }
+    case 'sh-send': sendShared(el); break;
     case 'key-add': addSignKey(el); break;
     case 'key-approve': approveKey(el.dataset.c, el); break;
     case 'key-rm': { if (!confirmTap(el)) return; try{ await signApi('sign_key_rm', {cred: el.dataset.c}); await loadSignKeys(); signSheet(); toast('Key removed'); }catch(err){ toast(err.message); } break; }

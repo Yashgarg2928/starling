@@ -335,6 +335,7 @@ impl Daemon {
             self.broadcast(Frame::Central { list }).await;
         }
         self.push_sign_keys().await;
+        self.push_share_keys().await;
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
         }
@@ -455,6 +456,12 @@ impl Daemon {
         let keys = self.store.sign_keys().map(|v| v.into_iter().map(|(k, _)| k).collect()).unwrap_or_default();
         let removed = self.store.removed_sign_keys().unwrap_or_default();
         self.broadcast(Frame::SignKeys { keys, removed }).await;
+    }
+
+    /// Send every share key (hashes) to the other laptops.
+    pub async fn push_share_keys(&self) {
+        let keys = self.store.share_keys().unwrap_or_default();
+        self.broadcast(Frame::ShareKeys { keys }).await;
     }
 
     /// Get a message ready to sign: fix its id, time and recipient, and remember them for
@@ -655,7 +662,7 @@ impl Daemon {
         files: Vec<PathBuf>,
         flags: SendFlags,
     ) -> Result<StoredMsg> {
-        let SendFlags { auto, end, needs_you, signed, forward } = flags;
+        let SendFlags { auto, end, needs_you, signed, forward, via } = flags;
         if body.len() > MAX_BODY {
             bail!("message too long ({} bytes, max {}): send it as a file instead", body.len(), MAX_BODY);
         }
@@ -733,6 +740,7 @@ impl Daemon {
             needs_you: needs_you && !is_human && self.is_human(split_addr(&to).0),
             sig,
             fwd,
+            via: via.filter(|_| is_human),
         };
         // A signed message is checked here like everywhere else before it leaves.
         if let Some(s) = &env.sig {
@@ -1741,6 +1749,11 @@ impl Daemon {
                     self.new_msg.notify_waiters();
                 }
             }
+            Frame::ShareKeys { keys } => {
+                for k in keys.iter().take(500) {
+                    self.store.merge_share_key(k).ok();
+                }
+            }
             Frame::Work { snap } => {
                 // Only a laptop's own agents.
                 if split_addr(&snap.agent).1 == Some(from.name.as_str()) {
@@ -2045,6 +2058,8 @@ pub struct SendFlags {
     pub signed: Option<(String, i64, crate::sign::Sig)>,
     /// Pass on this signed message (its id) inside the new one.
     pub forward: Option<String>,
+    /// A human's message that didn't come from the console or CLI, e.g. "share key: iPhone".
+    pub via: Option<String>,
 }
 
 /// A wake command with Claude Code's permission prompts off (`--permission-mode bypassPermissions`).

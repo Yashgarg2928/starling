@@ -185,6 +185,22 @@ The older ntfy option (`starling config ntfy_url ...`) still works, and the two 
 
 **Your own relay.** The relay code is in `relay/` in this repo. To run your own on your Cloudflare account, see [relay/README.md](relay/README.md), then `starling relay https://<your-site>.pages.dev`.
 
+### Share to Starling from any app
+
+Send a link, text, photo or file from any app's Share menu (an Instagram reel, a YouTube video, a PDF) straight to an agent, with an optional note.
+
+**iPhone, iPad and Mac** use a small Apple Shortcut:
+
+1. In Starling, tap your name, then **Share from other apps**. Type the device's name (e.g. iPhone) and tap **Add an iPhone, iPad or Mac**. A share code appears, once: tap **Copy code**.
+2. Tap **Get the Shortcut**, choose Shortcuts (on a Mac, open the downloaded file), and tap **Add Shortcut**. When it asks, paste the code.
+3. In any app tap **Share**, then **Share to Starling**. Pick the agent (your central AI is first), add a note if you like. The first time, tap **Allow** so it can reach your Starling. If it isn't in the Share menu, scroll the app row to the end, tap More (or Edit Actions) and turn it on.
+
+Run from the Shortcuts app with nothing shared, it sends what's on the clipboard.
+
+**Android and Windows**: install Starling as an app (browser menu, **Install** or **Add to Home screen**). It then appears in the Share menu by itself; no code needed.
+
+**How safe is a share code?** It can only send messages as you and see the list of agents: it can't read anything. Agents see these messages marked `via="share key: <device>"`, and check with you before anything destructive, costly or hard to undo (a lost phone shouldn't carry the same weight as you typing in the console). Each code is limited to 20 shares a minute and 300 a day, and 500 MB per share. Remove a device in the same screen and its code stops working on every laptop. Laptops only keep a fingerprint of each code. The Shortcut itself holds nothing secret: it's in this repo (`app/src/share.shortcut`, built by `scripts/make-share-shortcut.py`).
+
 ---
 
 ## 7. The Setup screen

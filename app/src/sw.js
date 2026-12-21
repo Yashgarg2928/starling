@@ -18,6 +18,28 @@ button{margin-top:20px;font:inherit;font-weight:600;border:0;border-radius:10px;
 <script>addEventListener('online',()=>location.reload());setInterval(()=>{if(!document.hidden)location.reload()},15000);</script>
 </body></html>`;
 
+// Share to Starling from another app (Android, Windows: the installed app is a share target).
+// The shared things wait in the Cache API until the page sends them (#/share/<id>).
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'POST' || new URL(e.request.url).pathname !== new URL('share-target', self.registration.scope).pathname) return;
+  e.respondWith((async () => {
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    try {
+      const fd = await e.request.formData(), c = await caches.open('starling-share'), files = [];
+      let i = 0;
+      for (const f of fd.getAll('files')) {
+        if (typeof f === 'string' || i >= 20) continue;
+        await c.put(`share/${id}/f${i}`, new Response(f));
+        files.push({ i, name: f.name || `shared-${i + 1}`, type: f.type || '' });
+        i++;
+      }
+      const s = k => (typeof fd.get(k) === 'string' ? fd.get(k) : '');
+      await c.put(`share/${id}/meta`, new Response(JSON.stringify({ title: s('title'), text: s('text'), url: s('url'), files }), { headers: { 'content-type': 'application/json' } }));
+    } catch {}
+    return Response.redirect(new URL(`./#/share/${id}`, self.registration.scope).href, 303);
+  })());
+});
+
 self.addEventListener('fetch', e => {
   // Only opening the app itself (not downloads or files opened in a tab).
   if (e.request.mode !== 'navigate') return;

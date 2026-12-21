@@ -120,6 +120,9 @@ impl Store {
             CREATE TABLE IF NOT EXISTS sign_keys (
                 cred TEXT PRIMARY KEY, human TEXT NOT NULL, key TEXT NOT NULL,
                 tofu INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS share_keys (
+                hash TEXT PRIMARY KEY, human TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS closed_threads (
                 id TEXT PRIMARY KEY, by_addr TEXT NOT NULL, closed_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS vapid_keys (
@@ -236,6 +239,41 @@ impl Store {
              WHERE excluded.updated_at > humans.updated_at
                 OR (excluded.updated_at = humans.updated_at AND excluded.token_hash > humans.token_hash)",
             params![h.name, h.token_hash, h.updated_at, h.revoked as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    // ---------- share keys ----------
+    pub fn share_keys(&self) -> Result<Vec<crate::proto::ShareKey>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT hash,human,label,created_at,revoked,updated_at FROM share_keys ORDER BY created_at")?;
+        let rows = st.query_map([], |r| {
+            Ok(crate::proto::ShareKey {
+                hash: r.get(0)?,
+                human: r.get(1)?,
+                label: r.get(2)?,
+                created_at: r.get(3)?,
+                revoked: r.get::<_, i64>(4)? != 0,
+                updated_at: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+    /// The live (not removed) share key with this hash.
+    pub fn share_key(&self, hash: &str) -> Result<Option<crate::proto::ShareKey>> {
+        Ok(self.share_keys()?.into_iter().find(|k| k.hash == hash && !k.revoked))
+    }
+    /// Merge a share key from this or another laptop. Removing one is final. Returns true if it changed.
+    pub fn merge_share_key(&self, k: &crate::proto::ShareKey) -> Result<bool> {
+        if k.hash.len() != 64 || !k.hash.chars().all(|c| c.is_ascii_hexdigit()) || k.label.chars().count() > 80 || k.human.is_empty() {
+            return Ok(false);
+        }
+        let c = self.c();
+        let n = c.execute(
+            "INSERT INTO share_keys(hash,human,label,created_at,revoked,updated_at) VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(hash) DO UPDATE SET revoked=MAX(share_keys.revoked, excluded.revoked), updated_at=excluded.updated_at
+             WHERE share_keys.revoked=0 AND excluded.revoked=1",
+            params![k.hash, k.human, k.label, k.created_at, k.revoked as i64, k.updated_at],
         )?;
         Ok(n > 0)
     }
@@ -866,8 +904,29 @@ mod tests {
     fn env(id: &str, from: &str, to: &str, body: &str, reply_to: Option<&str>, at: i64) -> Envelope {
         Envelope {
             v: 1, id: id.into(), from: from.into(), to: to.into(), body: body.into(), attachments: vec![],
-            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false, sig: None, fwd: None,
+            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false, sig: None, fwd: None, via: None,
         }
+    }
+
+    #[test]
+    fn share_keys_merge_and_removal_is_final() {
+        use crate::proto::ShareKey;
+        let dir = std::env::temp_dir().join(format!("starling-test-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = Store::open(&dir.join("t.db")).unwrap();
+        let h = crate::proto::hash_token("starling-share-test");
+        let k = ShareKey { hash: h.clone(), human: "yash".into(), label: "iPhone".into(), created_at: 1, revoked: false, updated_at: 1 };
+        assert!(st.merge_share_key(&k).unwrap());
+        assert!(st.share_key(&h).unwrap().is_some());
+        // A bad hash or an over-long label is ignored.
+        assert!(!st.merge_share_key(&ShareKey { hash: "zz".into(), ..k.clone() }).unwrap());
+        assert!(!st.merge_share_key(&ShareKey { hash: "a".repeat(64), label: "x".repeat(81), ..k.clone() }).unwrap());
+        // Removed: gone, and an older copy from another laptop can't bring it back.
+        assert!(st.merge_share_key(&ShareKey { revoked: true, updated_at: 5, ..k.clone() }).unwrap());
+        assert!(st.share_key(&h).unwrap().is_none());
+        assert!(!st.merge_share_key(&ShareKey { updated_at: 9, ..k.clone() }).unwrap());
+        assert!(st.share_key(&h).unwrap().is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
