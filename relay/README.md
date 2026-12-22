@@ -11,7 +11,8 @@ phone ──HTTPS──> <your-relay>.pages.dev/m/<mesh>/...  (Pages Function)
 laptop daemons ──WebSocket── /m/<mesh>/_relay   (each laptop keeps one open)
 ```
 
-- A phone request is passed to one connected laptop (the one named in `X-Starling-Device`, else the most recently connected). The laptop answers it with its own console, so sign-in and permissions are checked on the laptop, as on the LAN.
+- A phone request is passed to one connected laptop (the one named in `X-Starling-Device`, else the one with the newest console). The laptop answers it with its own console, so sign-in and permissions are checked on the laptop, as on the LAN. Sign-ins are shared by every laptop, so any of them can answer.
+- Phones never depend on one laptop. Laptops ping the relay every 25 s; one that hasn't for 70 s (Wi-Fi gone, lid shut, even if its connection still looks open) is skipped. A request without a body that a laptop doesn't start answering within 12 s is asked of the next laptop. A message or file is sent to one laptop only, so it can never arrive twice.
 - The relay stores only a SHA-256 of the mesh secret. The first laptop to connect with a given mesh id claims it.
 - Bodies are streamed in 256 KB chunks with acknowledgements, so large files work in both directions.
 - Idle laptops cost nothing: the Durable Object uses WebSocket hibernation, and keep-alive pings are answered without waking it.
@@ -51,3 +52,10 @@ starling relay http://127.0.0.1:8787     # on a test laptop
 ```
 
 Then open the phone link it prints.
+
+To test that phones fail over between laptops (two simulated laptops, one goes silent):
+
+```bash
+cd relay/worker && npx wrangler dev --port 8787 --var STALE_MS:4000 --var FIRST_BYTE_MS:2000
+node test/failover.mjs     # in another terminal
+```

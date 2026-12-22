@@ -19,6 +19,13 @@ const MESH_RE = /^\/m\/([0-9a-f]{32})(\/.*)?$/;
 const CHUNK = 256 * 1024;
 const WINDOW = 8; // unacknowledged chunks in flight per direction
 const REQ_HEADERS = ["cookie", "content-type", "x-starling", "authorization", "accept", "range"];
+// Laptops ping every 25 s. One that hasn't for this long has lost its connection (Wi-Fi gone,
+// lid shut) even if its socket still looks open here: skip it, so phones reach the others.
+const STALE_MS = 70 * 1000;
+// A laptop that hasn't started answering a request (with no body) after this long is
+// treated as gone for that request, and the next laptop is asked instead.
+const FIRST_BYTE_MS = 12 * 1000;
+const UNSENT = Symbol("unsent");
 
 export default {
   async fetch(request, env) {
@@ -69,12 +76,24 @@ export class Mesh {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
+  // The laptops that are really there: newest console first, then most recently connected.
   laptops() {
-    return this.ctx.getWebSockets().map((ws) => ({ ws, ...(ws.deserializeAttachment() || {}) })).sort((a, b) => (b.rev || 0) - (a.rev || 0) || b.at - a.at);
+    const now = Date.now(), stale = Number(this.env.STALE_MS) || STALE_MS;
+    const live = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() || {};
+      let seen = a.at || 0;
+      try { const t = this.ctx.getWebSocketAutoResponseTimestamp(ws); if (t) seen = Math.max(seen, t.getTime()); } catch {}
+      if (a.seen) seen = Math.max(seen, a.seen);
+      if (now - seen < stale) live.push({ ws, ...a, seen });
+      else { try { ws.close(1011, "no ping"); } catch {} } // it reconnects if it's still there
+    }
+    return live.sort((a, b) => (b.rev || 0) - (a.rev || 0) || b.at - a.at);
   }
 
   webSocketMessage(ws, raw) {
     if (typeof raw !== "string") return;
+    try { const a = ws.deserializeAttachment() || {}; if (Date.now() - (a.seen || 0) > 10000) ws.serializeAttachment({ ...a, seen: Date.now() }); } catch {}
     let f; try { f = JSON.parse(raw); } catch { return; }
     const p = this.pending.get(f.id);
     if (!p) return;
@@ -120,8 +139,26 @@ export class Mesh {
     const want = request.headers.get("x-starling-device") || cookieDev;
     // The page itself (HTML, service worker, icons) needs no sign-in: always serve the newest
     // console, so a phone tied to a laptop that hasn't updated yet still gets the new screen.
-    // API calls go to the laptop the phone signed in to (its session lives there).
-    const target = (api && all.find((l) => l.device === want)) || all[0];
+    // API calls go to the laptop the phone picked; sign-ins are shared by every laptop, so
+    // when that one is gone, any other can answer.
+    const first = (api && all.find((l) => l.device === want)) || all[0];
+    const order = [first, ...all.filter((l) => l !== first)];
+    // A request without a body is safe to ask again elsewhere; one with a body (a message,
+    // a file) is sent once, so it can never arrive twice.
+    const retry = !request.body;
+    for (let i = 0; i < order.length; i++) {
+      const last = !retry || i === order.length - 1;
+      const r = await this.ask(order[i].ws, request, path, query, last ? 120000 : Number(this.env.FIRST_BYTE_MS) || FIRST_BYTE_MS);
+      if (r === UNSENT) continue; // that laptop's connection is gone: nothing reached it
+      if (r) return r;
+      if (!retry) break;
+    }
+    return page(502, "Your laptop didn't answer", "It may be asleep or its connection dropped. Try again in a moment.", api);
+  }
+
+  // Pass one request to one laptop. Resolves to its Response, or null if it didn't start
+  // answering within `wait` ms (or its connection is gone).
+  async ask(ws, request, path, query, wait) {
     const id = crypto.randomUUID();
     const headers = [];
     for (const k of REQ_HEADERS) { const v = request.headers.get(k); if (v) headers.push([k, v]); }
@@ -129,10 +166,15 @@ export class Mesh {
     const p = { acks: 0, waiters: [], writer: null };
     const response = new Promise((resolve, reject) => { p.resolve = resolve; p.reject = reject; });
     this.pending.set(id, p);
-    const ws = target.ws;
     const send = (o) => ws.send(JSON.stringify(o));
+    let timer;
     try {
       send({ t: "req", id, method: request.method, path, query: query.replace(/^\?/, ""), headers });
+    } catch {
+      this.pending.delete(id);
+      return UNSENT;
+    }
+    try {
       // Request body, chunked, at most WINDOW chunks ahead of the laptop's acks.
       if (request.body) {
         const reader = request.body.getReader();
@@ -151,11 +193,14 @@ export class Mesh {
       } else {
         send({ t: "body", id, data: "", last: true });
       }
-      const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 120000));
+      const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("timeout")), wait); });
       return await Promise.race([response, timeout]);
     } catch (e) {
       this.pending.delete(id);
-      return page(502, "Your laptop didn't answer", "It may be asleep or its connection dropped. Try again in a moment.", api);
+      try { send({ t: "cancel", id }); } catch {}
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
