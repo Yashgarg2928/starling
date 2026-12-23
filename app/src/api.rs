@@ -207,6 +207,13 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             }
             json!("ok")
         }
+        "rename" => {
+            let Caller::Agent(a) = caller else { bail!("only an agent renames itself (a human: starling agent rename <old> <new>)") };
+            let new = s(p, "name").ok_or_else(|| anyhow!("give the new name"))?;
+            let addr = d.rename_agent(a, &new).await?;
+            json!({"name": split_addr(&addr).0, "address": addr,
+                   "note": format!("Renamed. You are {addr} now. Messages to {a}@{} still reach you, and your history includes your messages under the old name.", d.name)})
+        }
         "leave" => {
             let Caller::Agent(a) = caller else { bail!("only agents can leave") };
             d.forget_online(a);
@@ -621,6 +628,25 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let a = create_agent(d, &name, &dir, s(p, "spawn"), &s(p, "description").unwrap_or_default()).await?;
             json!({"address": format!("{name}@{}", d.name), "dir": a.dir, "spawn": a.spawn})
         }
+        "agent_rename" => {
+            owner_only(caller)?;
+            let old = s(p, "old").ok_or_else(|| anyhow!("missing old name"))?;
+            let new = s(p, "new").ok_or_else(|| anyhow!("missing new name"))?;
+            let old = split_addr(old.trim()).0.to_lowercase();
+            json!({"address": d.rename_agent(&old, &new).await?})
+        }
+        "agent_alias" => {
+            owner_only(caller)?;
+            let old = s(p, "old").ok_or_else(|| anyhow!("missing the old address"))?;
+            let remove = p.get("remove").and_then(|v| v.as_bool()).unwrap_or(false);
+            let new = if remove { None } else { Some(s(p, "new").ok_or_else(|| anyhow!("missing the new address"))?) };
+            d.set_alias(&old, new.as_deref()).await?;
+            json!(if remove { "removed" } else { "linked" })
+        }
+        "agent_aliases" => {
+            owner_only(caller)?;
+            json!({"aliases": d.store.aliases()?.into_iter().filter(|a| !a.removed).map(|a| json!({"old": a.old, "new": d.store.resolve_alias(&a.old)})).collect::<Vec<_>>()})
+        }
         "agent_rm" => {
             owner_only(caller)?;
             remove_agent(d, &s(p, "name").ok_or_else(|| anyhow!("missing name"))?).await?;
@@ -832,7 +858,7 @@ fn central_history(d: &Daemon, caller: &Caller, my_addr: &str, method: &str, p: 
     if method == "read_message" {
         let id = s(p, "id").ok_or_else(|| anyhow!("give the message id"))?;
         let m = d.store.get_msg(&id)?.filter(|m| visible(m)).ok_or_else(|| anyhow!("no message {id} that you can read"))?;
-        return Ok(json!({"message": brief(&m, usize::MAX)}));
+        return Ok(json!({"message": brief(d, &m, usize::MAX)}));
     }
     let limit = num("limit", 30, 200);
     let mut parties: Vec<String> = Vec::new();
@@ -873,14 +899,20 @@ fn central_history(d: &Daemon, caller: &Caller, my_addr: &str, method: &str, p: 
     got.reverse();
     let oldest = got.first().map(|m| m.env.id.clone());
     Ok(json!({
-        "messages": got.iter().map(|m| brief(m, 1500)).collect::<Vec<_>>(),
+        "messages": got.iter().map(|m| brief(d, m, 1500)).collect::<Vec<_>>(),
         "more": more,
         "next": if more { json!({"before": oldest}) } else { Value::Null },
         "scope": if full { "full" } else { "own: messages to or from other humans are left out" },
     }))
 }
 
-fn brief(m: &crate::store::StoredMsg, cut: usize) -> Value {
+/// The agent an old address was renamed to (None if it wasn't).
+fn now_name(d: &Daemon, addr: &str) -> Option<String> {
+    let n = d.store.resolve_alias(addr);
+    (n != addr).then_some(n)
+}
+
+fn brief(d: &Daemon, m: &crate::store::StoredMsg, cut: usize) -> Value {
     let e = &m.env;
     let mut body: String = e.body.chars().take(cut).collect();
     if body.len() < e.body.len() {
@@ -888,6 +920,7 @@ fn brief(m: &crate::store::StoredMsg, cut: usize) -> Value {
     }
     json!({
         "id": e.id, "from": e.from, "to": e.to, "at": utc(e.created_at), "body": body,
+        "from_now": now_name(d, &e.from), "to_now": now_name(d, &e.to),
         "reply_to": e.reply_to, "auto": e.auto, "closed": e.end, "trust": e.trust,
         "files": e.attachments.iter().map(|a| json!({"name": a.name, "size": a.size, "path": a.local_path})).collect::<Vec<_>>(),
     })
@@ -944,6 +977,13 @@ pub async fn create_agent(d: &Arc<Daemon>, name: &str, dir: &str, spawn: Option<
     d.store.add_agent(&a).map_err(|e| anyhow!("could not add agent (name taken?): {e}"))?;
     write_private(&d.paths.agent_token(name), token.as_bytes())?;
     d.push_directory().await;
+    // A new agent took an old name that pointed elsewhere (an agent renamed away from it):
+    // that name is this agent's now.
+    let addr = format!("{name}@{}", d.name);
+    if let Some(old) = d.store.aliases()?.into_iter().find(|x| x.old == addr && !x.removed) {
+        d.store.merge_alias(&crate::proto::Alias { removed: true, updated_at: now_ms(), ..old })?;
+        d.push_aliases().await;
+    }
     Ok(a)
 }
 

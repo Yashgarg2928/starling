@@ -336,6 +336,7 @@ impl Daemon {
         }
         self.push_sign_keys().await;
         self.push_share_keys().await;
+        self.push_aliases().await;
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
         }
@@ -458,6 +459,154 @@ impl Daemon {
         self.broadcast(Frame::SignKeys { keys, removed }).await;
     }
 
+    /// Renamed agents (old address -> new), to every other laptop.
+    pub async fn push_aliases(&self) {
+        if let Ok(list) = self.store.aliases() {
+            self.broadcast(Frame::Aliases { list }).await;
+        }
+    }
+
+    /// Where messages for `addr` go now: the address itself if that agent (or human) exists,
+    /// else the agent it was renamed to, if any.
+    pub fn current_addr(&self, addr: &str) -> String {
+        let (name, dev) = split_addr(addr);
+        let dev = dev.unwrap_or(&self.name);
+        let exists = if dev == self.name {
+            self.is_human(name) || self.store.agent(name).ok().flatten().is_some()
+        } else {
+            self.store.remote_agents().map(|v| v.iter().any(|a| a.device == dev && a.name == name)).unwrap_or(false)
+        };
+        if exists { format!("{name}@{dev}") } else { self.store.resolve_alias(&format!("{name}@{dev}")) }
+    }
+
+    /// Rename a local agent: its record, its token file, what's running for it, and an alias so
+    /// messages to the old address (and its old messages) follow it. Only on this laptop's agents.
+    pub async fn rename_agent(self: &Arc<Self>, old: &str, new: &str) -> Result<String> {
+        let new = new.trim().to_lowercase();
+        if !valid_name(&new) {
+            bail!("bad name {new:?}: use letters, digits, - and _");
+        }
+        if old == new {
+            bail!("it is already called {new}");
+        }
+        if self.store.agent(old)?.is_none() {
+            bail!("no agent {old:?} on this laptop");
+        }
+        if self.store.agent(&new)?.is_some() || self.is_human(&new) {
+            bail!("{new:?} is taken on this laptop: pick another name");
+        }
+        self.store.rename_agent(old, &new)?;
+        let (from, to) = (self.paths.agent_token(old), self.paths.agent_token(&new));
+        if from.exists() {
+            std::fs::rename(&from, &to).with_context(|| format!("moving {} to {}", from.display(), to.display()))?;
+        }
+        // What's running for it right now (its open chat, a woken run) carries on under the new name.
+        for m in [&self.listeners] {
+            let mut m = m.lock().unwrap();
+            if let Some(v) = m.remove(old) {
+                m.insert(new.clone(), v);
+            }
+        }
+        {
+            let mut m = self.online.lock().unwrap();
+            if let Some(v) = m.remove(old) {
+                m.insert(new.clone(), v);
+            }
+        }
+        {
+            let mut m = self.waiting.lock().unwrap();
+            if let Some(v) = m.remove(old) {
+                m.insert(new.clone(), v);
+            }
+        }
+        for e in self.pid_links.lock().unwrap().values_mut() {
+            if e.0.as_deref() == Some(old) {
+                e.0 = Some(new.clone());
+            }
+        }
+        let (old_addr, new_addr) = (format!("{old}@{}", self.name), format!("{new}@{}", self.name));
+        let now = now_ms();
+        // Anything that pointed at the old name now points at the new one (a -> b, then b -> c: a -> c).
+        for a in self.store.aliases()? {
+            if !a.removed && a.new == old_addr {
+                self.store.merge_alias(&crate::proto::Alias { old: a.old, new: new_addr.clone(), updated_at: now, removed: false })?;
+            }
+        }
+        // The new name may have been an old name of something: it's a live agent now.
+        if self.store.aliases()?.iter().any(|a| a.old == new_addr && !a.removed) {
+            self.store.merge_alias(&crate::proto::Alias { old: new_addr.clone(), new: old_addr.clone(), updated_at: now, removed: true })?;
+        }
+        self.store.merge_alias(&crate::proto::Alias { old: old_addr.clone(), new: new_addr.clone(), updated_at: now, removed: false })?;
+        // A human's central AI was this agent: keep it.
+        for c in self.store.centrals()? {
+            if c.agent == old_addr {
+                self.store.merge_central(&crate::proto::Central { human: c.human, agent: new_addr.clone(), updated_at: now })?;
+            }
+        }
+        info!("agent {old} renamed to {new}");
+        self.push_directory().await;
+        self.push_aliases().await;
+        if let Ok(list) = self.store.centrals() {
+            self.broadcast(Frame::Central { list }).await;
+        }
+        self.new_msg.notify_waiters();
+        Ok(new_addr)
+    }
+
+    /// Point an old address (an agent that no longer exists) at an agent on the same laptop,
+    /// or (remove) stop doing so. For agents that were "renamed" by joining a new name and
+    /// removing the old one.
+    pub async fn set_alias(&self, old: &str, new: Option<&str>) -> Result<()> {
+        let old = self.full_addr(old)?;
+        let now = now_ms();
+        match new {
+            None => {
+                let a = self.store.aliases()?.into_iter().find(|a| a.old == old && !a.removed).ok_or_else(|| anyhow!("{old} isn't an alias"))?;
+                self.store.merge_alias(&crate::proto::Alias { removed: true, updated_at: now, ..a })?;
+            }
+            Some(new) => {
+                let new = self.full_addr(new)?;
+                if split_addr(&old).1 != split_addr(&new).1 {
+                    bail!("{old} and {new} are on different laptops: an old name can only point to an agent on its own laptop");
+                }
+                if self.agent_exists(&old)? {
+                    bail!("{old} is an agent that exists: rename it instead (starling agent rename, on its laptop)");
+                }
+                let target = self.current_addr(&new);
+                if !self.agent_exists(&target)? {
+                    bail!("no agent {new}: use list_agents to see who exists");
+                }
+                if target == old {
+                    bail!("that would point {old} at itself");
+                }
+                self.store.merge_alias(&crate::proto::Alias { old: old.clone(), new: target, updated_at: now, removed: false })?;
+            }
+        }
+        self.push_aliases().await;
+        self.new_msg.notify_waiters();
+        Ok(())
+    }
+
+    /// Is there an agent at this address (on this laptop, or in another laptop's directory)?
+    fn agent_exists(&self, addr: &str) -> Result<bool> {
+        let (n, d) = split_addr(addr);
+        Ok(if d == Some(self.name.as_str()) {
+            self.store.agent(n)?.is_some()
+        } else {
+            self.store.remote_agents()?.iter().any(|a| a.addr == addr)
+        })
+    }
+
+    /// "name@device" from "name@device" or a bare name on this laptop.
+    fn full_addr(&self, a: &str) -> Result<String> {
+        let (n, d) = split_addr(a.trim());
+        let d = d.unwrap_or(&self.name);
+        if !valid_name(n) || !valid_name(d) {
+            bail!("bad address {a:?}: use agent@device");
+        }
+        Ok(format!("{}@{d}", n.to_lowercase()))
+    }
+
     /// Send every share key (hashes) to the other laptops.
     pub async fn push_share_keys(&self) {
         let keys = self.store.share_keys().unwrap_or_default();
@@ -470,7 +619,7 @@ impl Daemon {
         if body.trim().is_empty() || body.len() > MAX_BODY {
             bail!("write the message first");
         }
-        let to = self.normalize(to)?;
+        let to = self.normalize(to, true)?;
         let id = ulid::Ulid::generate().to_string();
         let at = now_ms();
         let from = format!("{human}@{}", self.name);
@@ -676,7 +825,7 @@ impl Daemon {
                 bail!("rate limit: max 30 messages per minute per agent");
             }
         }
-        let to = self.normalize(to)?;
+        let to = self.normalize(to, signed.is_none())?;
         let hops = match &reply_to {
             Some(r) => self.store.get_msg(r)?.map(|m| m.env.hops.saturating_add(1)).unwrap_or(0),
             None => 0,
@@ -772,9 +921,9 @@ impl Daemon {
     pub async fn end_thread(self: &Arc<Self>, agent: &str, id: &str, note: &str) -> Result<StoredMsg> {
         let me = format!("{agent}@{}", self.name);
         let m = self.store.get_msg(id)?.ok_or_else(|| anyhow!("no message with id {id}"))?;
-        let other = if m.env.to == me {
+        let other = if m.env.to == me || self.current_addr(&m.env.to) == me {
             m.env.from.clone()
-        } else if m.env.from == me {
+        } else if m.env.from == me || self.current_addr(&m.env.from) == me {
             m.env.to.clone()
         } else {
             bail!("message {id} isn't to or from you");
@@ -809,12 +958,16 @@ impl Daemon {
     /// "agent" → "agent@thisdevice"; a human's bare name ("yash", "me") → "yash@thisdevice"
     /// (humans' inboxes are mesh-wide, so delivering on this device reaches them everywhere).
     /// Checks the device exists.
-    fn normalize(&self, to: &str) -> Result<String> {
+    fn normalize(&self, to: &str, follow_renames: bool) -> Result<String> {
         let (agent, dev) = split_addr(to.trim());
         let dev = dev.unwrap_or(&self.name);
         if !valid_name(agent) || !valid_name(dev) {
             bail!("bad address {to:?}: use agent@device, or a human's name (letters, digits, - and _)");
         }
+        // An agent's old name (it was renamed) means the agent it is now.
+        let now = if follow_renames { self.current_addr(&format!("{agent}@{dev}")) } else { format!("{agent}@{dev}") };
+        let (agent, dev) = split_addr(&now);
+        let dev = dev.unwrap_or(&self.name);
         if dev != self.name && self.store.member_by_name(dev)?.is_none() {
             bail!("unknown device {dev:?}. Known devices: {}", self.device_names()?.join(", "));
         }
@@ -875,7 +1028,8 @@ impl Daemon {
 
     /// Message is now stored on this device: hand it to its recipient.
     async fn deliver_local(self: Arc<Self>, env: Envelope, local_sender: bool) {
-        let (agent, _) = split_addr(&env.to);
+        let now_to = self.current_addr(&env.to);
+        let (agent, _) = split_addr(&now_to);
         let agent = agent.to_string();
         if !env.attachments.is_empty() {
             if local_sender {
@@ -983,7 +1137,8 @@ impl Daemon {
             return;
         }
         tokio::spawn(async move {
-            let (agent, _) = split_addr(&env.to);
+            let now_to = self.current_addr(&env.to);
+            let (agent, _) = split_addr(&now_to);
             let agent = agent.to_string();
             let (_, from_dev) = split_addr(&env.from);
             let sender = from_dev.and_then(|d| self.store.member_by_name(d).ok().flatten());
@@ -1237,7 +1392,10 @@ impl Daemon {
             reply.truncate(cut);
             reply.push_str("\n…(truncated)");
         }
-        self.send_ex(&a.name, false, &last.from, &reply, Some(last.id.clone()), vec![], SendFlags { auto: true, ..Default::default() }).await?;
+        // The agent may have renamed itself during the run.
+        let me = self.current_addr(&format!("{}@{}", a.name, self.name));
+        let me = split_addr(&me).0.to_string();
+        self.send_ex(&me, false, &last.from, &reply, Some(last.id.clone()), vec![], SendFlags { auto: true, ..Default::default() }).await?;
         Ok(())
     }
 
@@ -1657,10 +1815,13 @@ impl Daemon {
                 if dev != Some(from.name.as_str()) {
                     bail!("sender address {} does not match device {}", env.from, from.name);
                 }
-                let (agent, to_dev) = split_addr(&env.to);
+                let (_, to_dev) = split_addr(&env.to);
                 if to_dev != Some(self.name.as_str()) {
                     bail!("message is for device {:?}, this is {}", to_dev, self.name);
                 }
+                // To an agent's old name (it was renamed): it goes to the agent it is now.
+                let now_to = self.current_addr(&env.to);
+                let (agent, _) = split_addr(&now_to);
                 if !self.is_human(agent) && self.store.agent(agent)?.is_none() {
                     bail!("no agent or human {agent:?} on device {}", self.name);
                 }
@@ -1744,6 +1905,15 @@ impl Daemon {
                 }
                 for k in keys.iter().take(500) {
                     changed |= self.store.add_sign_key(k).unwrap_or(false);
+                }
+                if changed {
+                    self.new_msg.notify_waiters();
+                }
+            }
+            Frame::Aliases { list } => {
+                let mut changed = false;
+                for a in list.iter().take(1000) {
+                    changed |= self.store.merge_alias(a).unwrap_or(false);
                 }
                 if changed {
                     self.new_msg.notify_waiters();

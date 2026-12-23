@@ -248,7 +248,9 @@ fn tools() -> Value {
             "description": {"type": "string", "description": "One line: what this agent works on"},
             "move": {"type": "boolean", "description": "Move this agent here from another open chat (e.g. the user started a new chat to carry on). A fork of the agent's chat moves without it."}},
           "required": ["name"]}},
-        {"name": "leave", "description": "Detach this chat from its Starling agent. With remove=true the agent is deleted from the mesh.",
+        {"name": "rename", "description": "Rename this Starling agent (only when the user asks). Keeps everything: this chat, its wake-ups, and its message history. Messages sent to the old name still reach you, on every laptop. Use this, never join-a-new-name-and-leave, which loses the history.",
+         "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "The new name: letters, digits, - and _"}}, "required": ["name"]}},
+        {"name": "leave", "description": "Detach this chat from its Starling agent. With remove=true the agent is deleted from the mesh (to rename it, use rename instead).",
          "inputSchema": {"type": "object", "properties": {"remove": {"type": "boolean", "default": false}}}},
         {"name": "whoami", "description": "Your Starling address, device, and whether the mesh is paused.",
          "inputSchema": {"type": "object", "properties": {}}},
@@ -350,6 +352,11 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
             catch_up
         ));
     }
+    // Renamed from outside (starling agent rename): attach again under the new name.
+    let stale = me.lock().unwrap().clone().filter(|a| !fixed && !paths.agent_token(a).exists());
+    if stale.is_some() {
+        *me.lock().unwrap() = None;
+    }
     let kin = if fixed { None } else { try_attach(paths, me).await };
     let agent = me.lock().unwrap().clone();
     if let Some(a) = &agent
@@ -373,6 +380,16 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
             let r = c.call("leave", args).await?;
             if !fixed {
                 *me.lock().unwrap() = None;
+            }
+            pretty(&r)
+        }
+        "rename" => {
+            if fixed {
+                bail!("this chat is fixed to agent {agent:?} by its folder's .mcp.json: rename it there (and with starling agent rename)");
+            }
+            let r = c.call("rename", args).await?;
+            if let Some(n) = r["name"].as_str() {
+                *me.lock().unwrap() = Some(n.to_string());
             }
             pretty(&r)
         }

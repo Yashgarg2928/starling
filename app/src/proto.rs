@@ -201,6 +201,8 @@ pub enum Frame {
     Central { list: Vec<Central> },
     /// Share keys (sending from other apps' Share menus): hashes only, never the keys.
     ShareKeys { keys: Vec<ShareKey> },
+    /// Renamed agents: an old address and the one it is now. Every laptop keeps them all.
+    Aliases { list: Vec<Alias> },
 }
 
 /// A key a human's device (an Apple Shortcut, say) uses to send messages from other apps'
@@ -216,6 +218,17 @@ pub struct ShareKey {
     #[serde(default)]
     pub revoked: bool,
     pub updated_at: i64,
+}
+
+/// An agent's old address and its address now (it was renamed). Messages to the old address
+/// reach the new one, and its history shows the old messages too. The newest change wins.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Alias {
+    pub old: String,
+    pub new: String,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub removed: bool,
 }
 
 /// A human's central AI: the one agent (on any laptop) they chose as their main point of contact.

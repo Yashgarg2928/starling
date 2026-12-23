@@ -217,6 +217,20 @@ enum AgentCmd {
     },
     /// Remove an agent.
     Rm { name: String },
+    /// Rename an agent on this laptop. Keeps its chat, wake-ups and history; messages to the
+    /// old name still reach it, on every laptop.
+    Rename { old: String, new: String },
+    /// Point an old address at an agent on the same laptop (for an agent that was "renamed"
+    /// by joining a new name and removing the old one): messages to the old address reach it,
+    /// and its history shows the old messages. --remove undoes it. No arguments: list them.
+    Alias {
+        /// The old address, e.g. video-pipeline@pandaman
+        old: Option<String>,
+        /// The agent it is now, e.g. vegapunk@pandaman
+        new: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
     /// List agents on this device.
     Ls,
 }
@@ -751,6 +765,30 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
             AgentCmd::Rm { name } => {
                 c.call("agent_rm", json!({"name": name})).await?;
                 println!("removed {name}");
+            }
+            AgentCmd::Rename { old, new } => {
+                let r = c.call("agent_rename", json!({"old": old, "new": new})).await?;
+                println!("renamed {old} to {}. Messages to the old name still reach it.", r["address"].as_str().unwrap_or(&new));
+            }
+            AgentCmd::Alias { old: None, .. } => {
+                let r = c.call("agent_aliases", json!({})).await?;
+                let list = r["aliases"].as_array().cloned().unwrap_or_default();
+                if list.is_empty() {
+                    println!("no renamed agents");
+                }
+                for a in list {
+                    println!("{} -> {}", a["old"].as_str().unwrap_or(""), a["new"].as_str().unwrap_or(""));
+                }
+            }
+            AgentCmd::Alias { old: Some(old), new, remove } => {
+                if remove {
+                    c.call("agent_alias", json!({"old": old, "remove": true})).await?;
+                    println!("{old} no longer points anywhere");
+                } else {
+                    let new = new.ok_or_else(|| anyhow::anyhow!("give the agent it is now, e.g. starling agent alias {old} newname@device"))?;
+                    c.call("agent_alias", json!({"old": old, "new": new})).await?;
+                    println!("{old} now points to {new}: messages to it reach {new}, and {new}'s history shows its old messages");
+                }
             }
             AgentCmd::Ls => {
                 let me = c.call("whoami", json!({})).await?;

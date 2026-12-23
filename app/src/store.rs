@@ -120,6 +120,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS sign_keys (
                 cred TEXT PRIMARY KEY, human TEXT NOT NULL, key TEXT NOT NULL,
                 tofu INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS aliases (
+                old TEXT PRIMARY KEY, new TEXT NOT NULL, updated_at INTEGER NOT NULL, removed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS share_keys (
                 hash TEXT PRIMARY KEY, human TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
@@ -276,6 +278,70 @@ impl Store {
             params![k.hash, k.human, k.label, k.created_at, k.revoked as i64, k.updated_at],
         )?;
         Ok(n > 0)
+    }
+
+    // ---------- aliases (renamed agents) ----------
+    pub fn aliases(&self) -> Result<Vec<crate::proto::Alias>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT old,new,updated_at,removed FROM aliases ORDER BY old")?;
+        let rows = st.query_map([], |r| {
+            Ok(crate::proto::Alias { old: r.get(0)?, new: r.get(1)?, updated_at: r.get(2)?, removed: r.get::<_, i64>(3)? != 0 })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+    /// Merge an alias: the newest change wins. Returns true if it changed anything.
+    pub fn merge_alias(&self, a: &crate::proto::Alias) -> Result<bool> {
+        let ok = |x: &str| {
+            let (n, d) = x.split_once('@').unwrap_or(("", ""));
+            crate::proto::valid_name(n) && crate::proto::valid_name(d)
+        };
+        // Same device only: a renamed agent stays where it is.
+        if !ok(&a.old) || !ok(&a.new) || a.old == a.new || a.old.split_once('@').map(|x| x.1) != a.new.split_once('@').map(|x| x.1) {
+            return Ok(false);
+        }
+        let n = self.c().execute(
+            "INSERT INTO aliases(old,new,updated_at,removed) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(old) DO UPDATE SET new=excluded.new, updated_at=excluded.updated_at, removed=excluded.removed
+             WHERE excluded.updated_at>aliases.updated_at",
+            params![a.old, a.new, a.updated_at, a.removed as i64],
+        )?;
+        Ok(n > 0)
+    }
+    /// Where an address points now, following renames (a -> b -> c). Unchanged if it isn't an alias.
+    pub fn resolve_alias(&self, addr: &str) -> String {
+        let live: std::collections::HashMap<String, String> =
+            self.aliases().unwrap_or_default().into_iter().filter(|a| !a.removed).map(|a| (a.old, a.new)).collect();
+        let mut cur = addr.to_string();
+        for _ in 0..8 {
+            match live.get(&cur) {
+                Some(n) if n != addr => cur = n.clone(),
+                _ => break,
+            }
+        }
+        cur
+    }
+    /// An address and every old address that now points to it (as a JSON array, for queries).
+    pub fn names_for(&self, addr: &str) -> String {
+        let mut v = vec![addr.to_string()];
+        for a in self.aliases().unwrap_or_default().into_iter().filter(|a| !a.removed) {
+            if a.old != addr && self.resolve_alias(&a.old) == addr {
+                v.push(a.old);
+            }
+        }
+        serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())
+    }
+    /// Rename a local agent (its row and the settings kept under its name). Messages aren't
+    /// touched: the alias makes the old ones show up under the new name.
+    pub fn rename_agent(&self, old: &str, new: &str) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        if tx.execute("UPDATE agents SET name=?2 WHERE name=?1", params![old, new])? == 0 {
+            anyhow::bail!("no agent {old}");
+        }
+        tx.execute("UPDATE kv SET k=?2 WHERE k=?1", params![format!("auto_wake_off:{old}"), format!("auto_wake_off:{new}")])?;
+        tx.execute("UPDATE kv SET v=?2 WHERE k LIKE 'left:%' AND v=?1", params![old, new])?;
+        tx.commit()?;
+        Ok(())
     }
 
     // ---------- central AI ----------
@@ -556,14 +622,14 @@ impl Store {
     pub fn inbox(&self, to: &str, unread_only: bool, limit: usize) -> Result<Vec<StoredMsg>> {
         let mut v = if unread_only {
             self.query_msgs(
-                "WHERE to_addr=?1 AND direction IN ('in','local') AND read=0 ORDER BY created_at DESC",
-                params![to],
+                "WHERE to_addr IN (SELECT value FROM json_each(?1)) AND direction IN ('in','local') AND read=0 ORDER BY created_at DESC",
+                params![self.names_for(to)],
                 limit,
             )?
         } else {
             self.query_msgs(
-                "WHERE to_addr=?1 AND direction IN ('in','local') ORDER BY created_at DESC",
-                params![to],
+                "WHERE to_addr IN (SELECT value FROM json_each(?1)) AND direction IN ('in','local') ORDER BY created_at DESC",
+                params![self.names_for(to)],
                 limit,
             )?
         };
@@ -571,9 +637,10 @@ impl Store {
         Ok(v)
     }
     pub fn unread_count(&self, to: &str) -> Result<i64> {
+        let names = self.names_for(to); // before locking: it reads the aliases
         Ok(self.c().query_row(
-            "SELECT COUNT(*) FROM messages WHERE to_addr=?1 AND direction IN ('in','local') AND read=0",
-            [to],
+            "SELECT COUNT(*) FROM messages WHERE to_addr IN (SELECT value FROM json_each(?1)) AND direction IN ('in','local') AND read=0",
+            [names],
             |r| r.get(0),
         )?)
     }
@@ -739,8 +806,8 @@ impl Store {
     pub fn older(&self, before: i64, addr: Option<&str>, limit: usize) -> Result<Vec<StoredMsg>> {
         let mut v = match addr {
             Some(a) => self.query_msgs(
-                "WHERE created_at<?1 AND (from_addr=?2 OR to_addr=?2) ORDER BY created_at DESC",
-                params![before, a],
+                "WHERE created_at<?1 AND (from_addr IN (SELECT value FROM json_each(?2)) OR to_addr IN (SELECT value FROM json_each(?2))) ORDER BY created_at DESC",
+                params![before, self.names_for(a)],
                 limit,
             )?,
             None => self.query_msgs("WHERE created_at<?1 ORDER BY created_at DESC", params![before], limit)?,
@@ -759,8 +826,12 @@ impl Store {
         let mut args: Vec<String> = Vec::new();
         for p in parties {
             if p.contains('@') {
-                conds.push(format!("(from_addr=?{a} OR to_addr=?{a})", a = args.len() + 1));
-                args.push(p.clone());
+                // An agent's old names (it was renamed) count as the agent.
+                conds.push(format!(
+                    "(from_addr IN (SELECT value FROM json_each(?{a})) OR to_addr IN (SELECT value FROM json_each(?{a})))",
+                    a = args.len() + 1
+                ));
+                args.push(self.names_for(p));
             } else {
                 conds.push(format!("(from_addr LIKE ?{a} ESCAPE '\\' OR to_addr LIKE ?{a} ESCAPE '\\')", a = args.len() + 1));
                 args.push(format!("{}@%", like(p)));
@@ -906,6 +977,57 @@ mod tests {
             v: 1, id: id.into(), from: from.into(), to: to.into(), body: body.into(), attachments: vec![],
             reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false, sig: None, fwd: None, via: None,
         }
+    }
+
+    #[test]
+    fn renamed_agents_keep_their_history() {
+        use crate::proto::Alias;
+        let dir = std::env::temp_dir().join(format!("starling-test-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = Store::open(&dir.join("t.db")).unwrap();
+        // Old messages, to and from the old name; one unrelated.
+        st.insert_msg(&env("m1", "luffy@mac", "video-pipeline@pandaman", "make the reel", None, 10), "out").unwrap();
+        st.insert_msg(&env("m2", "video-pipeline@pandaman", "luffy@mac", "done", Some("m1"), 20), "in").unwrap();
+        st.insert_msg(&env("m3", "luffy@mac", "sanji@pandaman", "other", None, 30), "out").unwrap();
+        st.insert_msg(&env("m4", "luffy@pandaman", "video-pipeline@pandaman", "unread", None, 40), "in").unwrap();
+        let who = |p: &str| st.find_msgs(&[p.to_string()], None, None, 50).unwrap().iter().map(|m| m.env.id.clone()).collect::<Vec<_>>();
+        assert!(who("vegapunk@pandaman").is_empty());
+        let a = Alias { old: "video-pipeline@pandaman".into(), new: "vegapunk@pandaman".into(), updated_at: 5, removed: false };
+        assert!(st.merge_alias(&a).unwrap());
+        // The new name's history, search and inbox include the old name's messages.
+        assert_eq!(who("vegapunk@pandaman"), vec!["m4", "m2", "m1"]);
+        assert_eq!(st.older(i64::MAX, Some("vegapunk@pandaman"), 50).unwrap().len(), 3);
+        assert_eq!(st.unread_count("vegapunk@pandaman").unwrap(), 1);
+        assert_eq!(st.inbox("vegapunk@pandaman", true, 10).unwrap().len(), 1);
+        // Renamed again: the oldest name follows through.
+        st.merge_alias(&Alias { old: "vegapunk@pandaman".into(), new: "doc@pandaman".into(), updated_at: 6, removed: false }).unwrap();
+        assert_eq!(st.resolve_alias("video-pipeline@pandaman"), "doc@pandaman");
+        assert_eq!(who("doc@pandaman").len(), 3);
+        // Another laptop's older copy doesn't undo a newer change; a removal does, when newer.
+        assert!(!st.merge_alias(&Alias { new: "x@pandaman".into(), updated_at: 1, ..a.clone() }).unwrap());
+        assert!(st.merge_alias(&Alias { removed: true, updated_at: 9, ..a.clone() }).unwrap());
+        assert_eq!(st.resolve_alias("video-pipeline@pandaman"), "video-pipeline@pandaman");
+        assert!(who("doc@pandaman").is_empty());
+        // Only to an agent on the same laptop, and only real addresses.
+        assert!(!st.merge_alias(&Alias { old: "a@pandaman".into(), new: "b@mac".into(), updated_at: 99, removed: false }).unwrap());
+        assert!(!st.merge_alias(&Alias { old: "a b@pandaman".into(), new: "b@pandaman".into(), updated_at: 99, removed: false }).unwrap());
+        // A loop can't hang anything.
+        st.merge_alias(&Alias { old: "p@d".into(), new: "q@d".into(), updated_at: 1, removed: false }).unwrap();
+        st.merge_alias(&Alias { old: "q@d".into(), new: "p@d".into(), updated_at: 1, removed: false }).unwrap();
+        let _ = st.resolve_alias("p@d");
+        let _ = st.names_for("p@d");
+        // Renaming a local agent keeps its settings.
+        st.add_agent(&LocalAgent { name: "old".into(), token: "t".into(), dir: "/".into(), spawn: None, description: String::new(), activity: String::new(), claude_session: Some("s1".into()) }).unwrap();
+        st.set_agent_session("old", Some("s1")).unwrap();
+        st.set("auto_wake_off:old", "1").unwrap();
+        st.set("left:s0", "old").unwrap();
+        st.rename_agent("old", "new").unwrap();
+        assert!(st.agent("old").unwrap().is_none());
+        assert_eq!(st.agent("new").unwrap().unwrap().claude_session.as_deref(), Some("s1"));
+        assert!(st.get("auto_wake_off:new").unwrap().is_some() && st.get("auto_wake_off:old").unwrap().is_none());
+        assert_eq!(st.get("left:s0").unwrap().as_deref(), Some("new"));
+        assert!(st.rename_agent("nobody", "x").is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
