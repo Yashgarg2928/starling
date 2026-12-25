@@ -1347,6 +1347,7 @@ impl Daemon {
         // Full access (the person's choice for this laptop): no permission prompts in the run.
         // Applied at each wake, so turning it off takes effect on the next message.
         let cmd = if self.full_access() { with_full_access(cmd) } else { cmd.to_string() };
+        let cmd = without_missing_session(&cmd, a.claude_session.as_deref());
         info!("spawning {} for {} message(s){}", a.name, msgs.len(), if self.full_access() { " (full access)" } else { "" });
         let mut child = spawn_command(&cmd)
             .current_dir(&a.dir)
@@ -2168,6 +2169,17 @@ fn newest_sibling(old: &Path) -> Option<PathBuf> {
     found.into_iter().max_by_key(|(t, _)| *t).map(|(_, p)| p)
 }
 
+/// Windows wake commands carry `--resume %STARLING_SESSION%`, and cmd.exe leaves an
+/// empty variable as literal text, so `claude` would get "%STARLING_SESSION%" as the chat
+/// id and fail every wake. When the agent has no chat id, start a fresh chat instead.
+fn without_missing_session(cmd: &str, session: Option<&str>) -> String {
+    if session.is_some_and(|s| !s.is_empty()) {
+        cmd.to_string()
+    } else {
+        cmd.replace(" --resume %STARLING_SESSION%", "")
+    }
+}
+
 fn spawn_command(cmd: &str) -> tokio::process::Command {
     #[cfg(windows)]
     {
@@ -2279,5 +2291,17 @@ mod claude_path_tests {
         // An existing path is left alone.
         assert!(fix_claude_path(&fixed).is_none());
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    #[test]
+    fn wake_without_chat_id_drops_resume() {
+        let c = "claude -p --resume %STARLING_SESSION% --permission-mode default --allowedTools mcp__starling";
+        let fresh = "claude -p --permission-mode default --allowedTools mcp__starling";
+        assert_eq!(super::without_missing_session(c, None), fresh);
+        assert_eq!(super::without_missing_session(c, Some("")), fresh);
+        assert_eq!(super::without_missing_session(c, Some("abc")), c);
     }
 }
