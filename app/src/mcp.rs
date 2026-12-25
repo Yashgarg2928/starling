@@ -189,7 +189,8 @@ async fn try_attach(paths: &Paths, me: &Me) -> Option<Kin> {
         return None;
     }
     let mut c = Client::owner(paths).await.ok()?;
-    let r = c.call("session_resolve", json!({"pids": claude_ancestors(), "session": env_session()})).await.ok()?;
+    let r = c.call("session_resolve", json!({"pids": claude_ancestors(), "session": env_session(),
+                                             "config_dir": std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default()})).await.ok()?;
     if let Some(a) = r["agent"].as_str()
         && paths.agent_token(a).exists()
     {

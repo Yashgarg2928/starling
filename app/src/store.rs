@@ -583,6 +583,13 @@ impl Store {
         self.c().execute("UPDATE messages SET error=?2, updated_at=?3 WHERE id=?1 AND (error IS NOT ?2)", params![id, err, now_ms()])?;
         Ok(())
     }
+    pub fn mark_unread(&self, ids: &[String]) -> Result<()> {
+        let c = self.c();
+        for id in ids {
+            c.execute("UPDATE messages SET read=0, updated_at=?2 WHERE id=?1 AND read=1", params![id, now_ms()])?;
+        }
+        Ok(())
+    }
     pub fn mark_read(&self, ids: &[String]) -> Result<()> {
         let c = self.c();
         for id in ids {

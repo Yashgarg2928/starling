@@ -1325,6 +1325,18 @@ impl Daemon {
         }
         let ids: Vec<String> = msgs.iter().map(|m| m.env.id.clone()).collect();
         self.store.mark_read(&ids)?;
+        let res = self.run_woken(a, cmd, msgs).await;
+        // The run never got going (Claude refused to start or resume, sign-in, wrong account):
+        // leave the messages unread, so the agent still sees them when its chat next opens.
+        if let Err(e) = &res
+            && !format!("{e:#}").contains("timed out after")
+        {
+            let _ = self.store.mark_unread(&ids);
+        }
+        res
+    }
+
+    async fn run_woken(self: &Arc<Self>, a: &LocalAgent, cmd: &str, msgs: Vec<crate::store::StoredMsg>) -> Result<()> {
         // Answer the newest message that woke us (not a closing note or an automatic ack
         // that came in alongside it).
         let last = msgs.iter().rev().find(|m| self.should_wake(&m.env)).unwrap_or(msgs.last().unwrap()).env.clone();
@@ -1353,6 +1365,7 @@ impl Daemon {
             .current_dir(&a.dir)
             .env("STARLING_PROMPT", &prompt)
             .env("STARLING_AGENT", &a.name)
+            .envs(self.store.get(&format!("claude_config_dir:{}", a.name)).ok().flatten().map(|v| ("CLAUDE_CONFIG_DIR", v)))
             .env("STARLING_SESSION", a.claude_session.clone().unwrap_or_default())
             .stdin(if cfg!(windows) { std::process::Stdio::piped() } else { std::process::Stdio::null() })
             .stdout(std::process::Stdio::piped())
@@ -1375,6 +1388,8 @@ impl Daemon {
         let mut reply = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
+            let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
+            let err = err.trim();
             bail!("`{cmd}` exited with {}: {}", out.status, err.chars().take(500).collect::<String>());
         }
         // The agent chose not to answer (an acknowledgement, say), or closed the conversation
@@ -2191,7 +2206,13 @@ fn spawn_command(cmd: &str) -> tokio::process::Command {
     #[cfg(not(windows))]
     {
         let mut c = tokio::process::Command::new("/bin/sh");
-        c.arg("-c").arg(format!("{cmd} \"$STARLING_PROMPT\""));
+        // Older wake commands didn't carry the prompt; newer ones pass it after -p. Adding it
+        // twice put it at the end, where --allowedTools (which takes a list) swallowed it.
+        if cmd.contains("STARLING_PROMPT") {
+            c.arg("-c").arg(cmd);
+        } else {
+            c.arg("-c").arg(format!("{cmd} \"$STARLING_PROMPT\""));
+        }
         c
     }
 }

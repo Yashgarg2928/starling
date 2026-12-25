@@ -425,7 +425,8 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
             // Runs after every tool call of every chat: by session id only (no process scan,
             // no transcript reading), so chats that never joined pay next to nothing.
             let pids = if mid_turn { vec![] } else { mcp::claude_ancestors() };
-            let Ok(r) = c.call("session_resolve", json!({"pids": pids, "session": session, "quick": mid_turn})).await else { return 0 };
+            let Ok(r) = c.call("session_resolve", json!({"pids": pids, "session": session, "quick": mid_turn,
+                                                              "config_dir": std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default()})).await else { return 0 };
             match r["agent"].as_str() {
                 Some(a) if paths.agent_token(a).exists() => a.to_string(),
                 _ => return 0,

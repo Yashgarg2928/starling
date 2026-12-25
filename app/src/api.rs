@@ -754,6 +754,15 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             }
             // `quick` (the hook that runs after every tool call): skip reading the transcript.
             let quick = p.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
+            // The Claude profile this chat runs under (CLAUDE_CONFIG_DIR, e.g. an account
+            // switcher's profile): a wake must use the same one, or Claude can't find or resume the chat.
+            if let (Some(a), false, true) = (&agent, quick, p.get("config_dir").is_some()) {
+                let k = format!("claude_config_dir:{a}");
+                match s(p, "config_dir").filter(|x| !x.is_empty()) {
+                    Some(dir) => d.store.set(&k, &dir)?,
+                    None => d.store.del(&k)?,
+                }
+            }
             let fork_of = match (&agent, &session) {
                 (None, Some(sid)) if !quick => d.fork_parent(sid).await,
                 _ => None,
