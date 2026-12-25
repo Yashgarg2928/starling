@@ -10,6 +10,8 @@
 //!     chat is idle and wakes it when a message arrives.
 //!   - `SessionStart` also starts that listener: the Claude app restarts idle chats' processes,
 //!     and a restarted chat has finished no turn yet, so without it nothing would wake it.
+//!   - `PostToolUse`: `starling hook` again. While the chat is working, a message that arrived
+//!     goes in after its next tool call, instead of waiting until the whole task is done.
 
 use std::path::{Path, PathBuf};
 
@@ -145,9 +147,14 @@ pub fn install_hooks(exe: &Path, home: Option<&Path>) -> Result<PathBuf> {
     if !hooks.is_object() {
         *hooks = json!({});
     }
-    for (event, handler) in
-        [("UserPromptSubmit", &deliver), ("SessionStart", &deliver), ("SessionStart", &listen), ("Stop", &listen)]
-    {
+    let mid_turn = json!({"type": "command", "command": format!("{base} hook"), "timeout": 10});
+    for (event, handler) in [
+        ("UserPromptSubmit", &deliver),
+        ("SessionStart", &deliver),
+        ("SessionStart", &listen),
+        ("Stop", &listen),
+        ("PostToolUse", &mid_turn),
+    ] {
         let list = hooks.as_object_mut().unwrap().entry(event).or_insert_with(|| json!([]));
         if !list.is_array() {
             *list = json!([]);
@@ -173,12 +180,49 @@ pub fn hooks_installed() -> bool {
             gs.iter().any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| is_ours(h) && h["asyncRewake"] == true)))
         })
     };
-    listens("SessionStart") && ["UserPromptSubmit", "Stop"].iter().all(|ev| {
+    listens("SessionStart") && ["UserPromptSubmit", "Stop", "PostToolUse"].iter().all(|ev| {
         hooks
             .get(*ev)
             .and_then(|g| g.as_array())
             .is_some_and(|gs| gs.iter().any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(is_ours))))
     })
+}
+
+/// Laptops set up before a hook was added get it when the daemon starts: re-install ours with
+/// the same command (program and data folder) as the ones already there. Nothing happens
+/// when Starling's hooks aren't installed (the person never connected Claude Code, or
+/// removed them) or are already up to date.
+pub fn upgrade_hooks() -> Result<bool> {
+    let (_, v) = read_settings()?;
+    let Some(hooks) = v.get("hooks").and_then(|h| h.as_object()) else { return Ok(false) };
+    let ours: Vec<&Value> = hooks
+        .values()
+        .filter_map(|g| g.as_array())
+        .flatten()
+        .filter_map(|g| g["hooks"].as_array())
+        .flatten()
+        .filter(|h| is_ours(h))
+        .collect();
+    let Some(cmd) = ours.iter().find_map(|h| h["command"].as_str().and_then(|c| c.strip_suffix(" hook"))) else { return Ok(false) };
+    if hooks_installed() {
+        return Ok(false);
+    }
+    let (exe, home) = split_base(cmd);
+    install_hooks(Path::new(&exe), home.as_deref().map(Path::new))?;
+    Ok(true)
+}
+
+/// Undo `base_cmd`: the program and the optional --home folder.
+fn split_base(cmd: &str) -> (String, Option<String>) {
+    let unq = |s: &str| {
+        let s = s.trim();
+        let s = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\''))).unwrap_or(s);
+        s.replace("'\\''", "'")
+    };
+    match cmd.find(" --home ") {
+        Some(i) => (unq(&cmd[..i]), Some(unq(&cmd[i + 8..]))),
+        None => (unq(cmd), None),
+    }
 }
 
 fn run_claude(claude: &Path, args: &[&str]) -> Result<std::process::Output> {
@@ -240,4 +284,21 @@ pub fn disconnect() -> Result<()> {
         remove_mcp(&c);
     }
     remove_hooks()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hook_command_splits_back_into_program_and_home() {
+        for (exe, home) in [
+            ("/Users/a b/.cargo/bin/starling", None),
+            ("/opt/it's/starling", Some("/Users/x/.starling-test")),
+            ("C:\\Users\\Pan Da\\starling.exe", Some("D:\\data")),
+        ] {
+            let cmd = base_cmd(Path::new(exe), home.map(Path::new));
+            assert_eq!(split_base(&cmd), (exe.to_string(), home.map(String::from)), "{cmd}");
+        }
+    }
 }

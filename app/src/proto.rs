@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 13;
+pub const CONSOLE_REV: u32 = 14;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;

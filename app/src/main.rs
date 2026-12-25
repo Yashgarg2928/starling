@@ -345,6 +345,12 @@ async fn run_daemon(paths: Paths, log_file: Option<PathBuf>) -> Result<()> {
     let d = daemon::Daemon::start(paths).await?;
     println!("starling daemon up: device {} ({})", d.name, d.id());
     tokio::spawn(relay::run(d.clone()));
+    // Claude Code hooks added since this laptop was set up (only if Starling's are installed).
+    tokio::task::spawn_blocking(|| match claude::upgrade_hooks() {
+        Ok(true) => tracing::info!("updated Starling's Claude Code hooks"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("couldn't update Claude Code hooks: {e:#}"),
+    });
     let api = tokio::spawn(api::serve(d.clone()));
     let web_d = d.clone();
     tokio::spawn(async move {
@@ -404,13 +410,22 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
     .unwrap_or_default();
     let input: Value = serde_json::from_str(&input).unwrap_or(json!({}));
     let session = input["session_id"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    // After each tool call, while the chat is working: messages that arrived since go in
+    // now, as Claude Code does with a message typed during a turn, instead of waiting until
+    // the whole task is done. Not inside a subagent (its context isn't the chat's).
+    let mid_turn = input["hook_event_name"].as_str() == Some("PostToolUse");
+    if mid_turn && input["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
+        return 0;
+    }
     let agent = match agent {
         Some(a) => a,
         None => {
             // Which agent is this chat? (none if it hasn't joined Starling)
             let Ok(mut c) = Client::owner(paths).await else { return 0 };
-            let pids = mcp::claude_ancestors();
-            let Ok(r) = c.call("session_resolve", json!({"pids": pids, "session": session})).await else { return 0 };
+            // Runs after every tool call of every chat: by session id only (no process scan,
+            // no transcript reading), so chats that never joined pay next to nothing.
+            let pids = if mid_turn { vec![] } else { mcp::claude_ancestors() };
+            let Ok(r) = c.call("session_resolve", json!({"pids": pids, "session": session, "quick": mid_turn})).await else { return 0 };
             match r["agent"].as_str() {
                 Some(a) if paths.agent_token(a).exists() => a.to_string(),
                 _ => return 0,
@@ -418,6 +433,26 @@ async fn hook(paths: &Paths, agent: Option<String>, wait: bool) -> i32 {
         }
     };
     let Ok(mut c) = Client::agent(paths, &agent).await else { return 0 };
+    if mid_turn {
+        let Ok(v) = c.call("inbox", json!({"unread_only": true, "limit": 20})).await else { return 0 };
+        let msgs: Vec<store::StoredMsg> = serde_json::from_value(v["messages"].clone()).unwrap_or_default();
+        if msgs.is_empty() {
+            return 0;
+        }
+        let notice = v["notice"].as_str().unwrap_or(proto::AGENT_NOTICE);
+        let mut text = format!(
+            "[Starling] {} new message(s) for you ({agent}) arrived while you were working. Read them now: a follow-up may change \
+             what you are doing. Only you see them, so answer each one with the send tool (to = its exact `from` address, \
+             reply_to = its id). {notice}\n\n",
+            msgs.len()
+        );
+        for m in msgs {
+            text.push_str(&m.for_agent());
+            text.push_str("\n\n");
+        }
+        println!("{}", json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}));
+        return 0;
+    }
     if !wait {
         // A new prompt: any idle listener of this chat stops; deliver what's unread.
         let _ = c.call("listen_reset", json!({})).await;

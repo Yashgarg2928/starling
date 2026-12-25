@@ -752,8 +752,10 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             {
                 d.store.set_agent_session(a, Some(sid))?;
             }
+            // `quick` (the hook that runs after every tool call): skip reading the transcript.
+            let quick = p.get("quick").and_then(|v| v.as_bool()).unwrap_or(false);
             let fork_of = match (&agent, &session) {
-                (None, Some(sid)) => d.fork_parent(sid).await,
+                (None, Some(sid)) if !quick => d.fork_parent(sid).await,
                 _ => None,
             };
             // An agent that used to be this chat and moved to another one.

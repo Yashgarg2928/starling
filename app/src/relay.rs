@@ -3,7 +3,8 @@
 //! `https://<relay>/m/<mesh>/`; the relay passes each request to a connected laptop, which
 //! answers it with its own console (the same routes, cookies and checks as on the LAN).
 //!
-//! Wire protocol: see relay/worker/src/index.js.
+//! Wire protocol: see relay/worker/src/index.js. Body chunks go as binary frames once the
+//! relay says it understands them (its `hello`); older relays get base64 JSON.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -20,7 +21,7 @@ use tracing::{info, warn};
 use crate::daemon::Daemon;
 
 const CHUNK: usize = 256 * 1024;
-const WINDOW: usize = 8;
+const WINDOW: usize = 16;
 
 /// Runs for the life of the daemon: connects whenever the mesh has a relay configured.
 pub async fn run(d: Arc<Daemon>) {
@@ -65,9 +66,33 @@ struct Pending {
     acks: Arc<Semaphore>,
 }
 
+/// One binary body frame: [kind][id length][id][data], kind 1 = more to come, 2 = last.
+fn bin_frame(id: &str, data: &[u8], last: bool) -> Vec<u8> {
+    let mut f = Vec::with_capacity(2 + id.len() + data.len());
+    f.push(if last { 2 } else { 1 });
+    f.push(id.len() as u8);
+    f.extend_from_slice(id.as_bytes());
+    f.extend_from_slice(data);
+    f
+}
+
+fn parse_bin(b: &[u8]) -> Option<(String, &[u8], bool)> {
+    let (&kind, rest) = b.split_first()?;
+    let (&n, rest) = rest.split_first()?;
+    if !(kind == 1 || kind == 2) || rest.len() < n as usize {
+        return None;
+    }
+    let (id, data) = rest.split_at(n as usize);
+    Some((std::str::from_utf8(id).ok()?.to_string(), data, kind == 2))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
 async fn session(d: &Arc<Daemon>, url: &str, mesh: &str, secret: &str) -> Result<()> {
     let ws_url = format!(
-        "{}/m/{mesh}/_relay?device={}&rev={}",
+        "{}/m/{mesh}/_relay?device={}&rev={}&bin=1",
         url.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1),
         d.name,
         crate::proto::CONSOLE_REV
@@ -105,6 +130,11 @@ async fn session(d: &Arc<Daemon>, url: &str, mesh: &str, secret: &str) -> Result
 
     let router = crate::console::router(d.clone());
     let mut pending: HashMap<String, Pending> = HashMap::new();
+    // Set by the relay's hello: binary body frames, the relay clock minus ours, and how long
+    // it waits for an ack before asking another laptop.
+    let mut bin = false;
+    let mut skew: Option<i64> = None;
+    let mut ack_ms: i64 = 6000;
     let result = loop {
         let msg = match tokio::time::timeout(Duration::from_secs(90), stream.next()).await {
             Err(_) => break Err(anyhow!("no answer from the relay for 90 s")),
@@ -112,11 +142,16 @@ async fn session(d: &Arc<Daemon>, url: &str, mesh: &str, secret: &str) -> Result
             Ok(Some(Err(e))) => break Err(e.into()),
             Ok(Some(Ok(m))) => m,
         };
-        let Message::Text(t) = msg else {
-            if let Message::Close(_) = msg {
-                break Ok(());
+        let t = match msg {
+            Message::Text(t) => t,
+            Message::Binary(b) => {
+                if let Some((id, data, last)) = parse_bin(&b) {
+                    body_chunk(&mut pending, &out, &id, data, last).await;
+                }
+                continue;
             }
-            continue;
+            Message::Close(_) => break Ok(()),
+            _ => continue,
         };
         if t.as_str() == "pong" {
             continue;
@@ -124,30 +159,34 @@ async fn session(d: &Arc<Daemon>, url: &str, mesh: &str, secret: &str) -> Result
         let Ok(f) = serde_json::from_str::<Value>(t.as_str()) else { continue };
         let id = f["id"].as_str().unwrap_or("").to_string();
         match f["t"].as_str() {
+            Some("hello") => {
+                bin = f["bin"].as_i64() == Some(1);
+                skew = f["now"].as_i64().map(|n| n - now_ms());
+                ack_ms = f["ack_ms"].as_i64().unwrap_or(6000).max(1000);
+            }
             Some("req") => {
+                // Too late: the relay has given this to another laptop by now (we were asleep,
+                // or the network held it). Running it too would send a message twice.
+                if let (Some(at), Some(sk)) = (f["at"].as_i64(), skew) {
+                    let age = now_ms() + sk - at;
+                    if age > ack_ms - 1000 {
+                        warn!("relay: dropped a request that arrived {:.1} s late", age as f64 / 1000.0);
+                        continue;
+                    }
+                }
                 let (tx, rx) = mpsc::channel(WINDOW * 2);
                 let acks = Arc::new(Semaphore::new(WINDOW));
                 pending.insert(id.clone(), Pending { body: Some(tx), acks: acks.clone() });
                 let (router, out) = (router.clone(), out.clone());
                 tokio::spawn(async move {
-                    if let Err(e) = handle(router, &out, &id, &f, rx, acks).await {
+                    if let Err(e) = handle(router, &out, &id, &f, rx, acks, bin).await {
                         let _ = out.send(Message::Text(json!({"t": "err", "id": id, "message": format!("{e:#}")}).to_string().into())).await;
                     }
                 });
             }
             Some("body") => {
-                if let Some(p) = pending.get_mut(&id) {
-                    if let (Some(data), Some(tx)) = (f["data"].as_str(), &p.body)
-                        && !data.is_empty()
-                        && let Ok(bytes) = B64.decode(data)
-                    {
-                        let _ = tx.send(Ok(bytes.into())).await;
-                    }
-                    if f["last"].as_bool() == Some(true) {
-                        p.body = None; // ends the request body
-                    }
-                    let _ = out.send(Message::Text(json!({"t": "ack", "id": id}).to_string().into())).await;
-                }
+                let data = f["data"].as_str().and_then(|d| B64.decode(d).ok()).unwrap_or_default();
+                body_chunk(&mut pending, &out, &id, &data, f["last"].as_bool() == Some(true)).await;
             }
             Some("ack") => {
                 if let Some(p) = pending.get(&id) {
@@ -172,6 +211,21 @@ async fn session(d: &Arc<Daemon>, url: &str, mesh: &str, secret: &str) -> Result
     result
 }
 
+/// A chunk of a phone's request body: pass it to the request, then ack it. The ack of the
+/// first one also tells the relay this laptop has the request.
+async fn body_chunk(pending: &mut HashMap<String, Pending>, out: &mpsc::Sender<Message>, id: &str, data: &[u8], last: bool) {
+    let Some(p) = pending.get_mut(id) else { return };
+    if let Some(tx) = &p.body
+        && !data.is_empty()
+    {
+        let _ = tx.send(Ok(axum::body::Bytes::copy_from_slice(data))).await;
+    }
+    if last {
+        p.body = None; // ends the request body
+    }
+    let _ = out.send(Message::Text(json!({"t": "ack", "id": id}).to_string().into())).await;
+}
+
 async fn handle(
     router: axum::Router,
     out: &mpsc::Sender<Message>,
@@ -179,6 +233,7 @@ async fn handle(
     f: &Value,
     body_rx: mpsc::Receiver<Result<axum::body::Bytes, std::io::Error>>,
     acks: Arc<Semaphore>,
+    bin: bool,
 ) -> Result<()> {
     let path = f["path"].as_str().unwrap_or("/");
     if !path.starts_with('/') {
@@ -216,7 +271,11 @@ async fn handle(
             let chunk: Vec<u8> = buf.drain(..n).collect();
             let last = finished && buf.is_empty();
             acks.acquire().await.map_err(|_| anyhow!("cancelled"))?.forget();
-            send(json!({"t": "body", "id": id, "data": B64.encode(&chunk), "last": last})).await?;
+            if bin {
+                out.send(Message::Binary(bin_frame(id, &chunk, last).into())).await?;
+            } else {
+                send(json!({"t": "body", "id": id, "data": B64.encode(&chunk), "last": last})).await?;
+            }
             if last {
                 break;
             }
@@ -231,4 +290,26 @@ async fn handle(
 
 fn tokio_stream_from<T: Send + 'static>(rx: mpsc::Receiver<T>) -> impl futures_util::Stream<Item = T> {
     futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|v| (v, rx)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_frames_round_trip() {
+        let id = "6f1c2a40-0000-4000-8000-000000000001";
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + 3) as u8).collect();
+        for last in [false, true] {
+            let f = bin_frame(id, &data, last);
+            let (got_id, got, got_last) = parse_bin(&f).expect("parses");
+            assert_eq!((got_id.as_str(), got, got_last), (id, &data[..], last));
+        }
+        let empty = bin_frame(id, &[], true);
+        assert_eq!(parse_bin(&empty).map(|(i, d, l)| (i, d.len(), l)), Some((id.to_string(), 0, true)));
+        // Not ours: wrong kind, or an id longer than the frame.
+        assert!(parse_bin(&[3, 1, b'x']).is_none());
+        assert!(parse_bin(&[1, 9, b'x']).is_none());
+        assert!(parse_bin(&[]).is_none());
+    }
 }
