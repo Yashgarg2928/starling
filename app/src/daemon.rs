@@ -1359,39 +1359,52 @@ impl Daemon {
         // Full access (the person's choice for this laptop): no permission prompts in the run.
         // Applied at each wake, so turning it off takes effect on the next message.
         let cmd = if self.full_access() { with_full_access(cmd) } else { cmd.to_string() };
-        let cmd = without_missing_session(&cmd, a.claude_session.as_deref());
+        let mut cmd = without_missing_session(&cmd, a.claude_session.as_deref());
         info!("spawning {} for {} message(s){}", a.name, msgs.len(), if self.full_access() { " (full access)" } else { "" });
-        let mut child = spawn_command(&cmd)
-            .current_dir(&a.dir)
-            .env("STARLING_PROMPT", &prompt)
-            .env("STARLING_AGENT", &a.name)
-            .envs(self.store.get(&format!("claude_config_dir:{}", a.name)).ok().flatten().map(|v| ("CLAUDE_CONFIG_DIR", v)))
-            .env("STARLING_SESSION", a.claude_session.clone().unwrap_or_default())
-            .stdin(if cfg!(windows) { std::process::Stdio::piped() } else { std::process::Stdio::null() })
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .with_context(|| format!("starting `{cmd}` in {}", a.dir))?;
-        // On Windows the prompt goes in on stdin (cmd.exe can't safely quote arbitrary
-        // text as an argument); `claude -p` reads its prompt from there.
-        if let Some(mut stdin) = child.stdin.take() {
-            use tokio::io::AsyncWriteExt;
-            let p = prompt.clone();
-            tokio::spawn(async move {
-                let _ = stdin.write_all(p.as_bytes()).await;
-            });
-        }
-        let out = tokio::time::timeout(Duration::from_secs(30 * 60), child.wait_with_output())
-            .await
-            .map_err(|_| anyhow!("timed out after 30 minutes"))??;
-        let mut reply = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !out.status.success() {
+        let mut retried = false;
+        let out = loop {
+            let mut child = spawn_command(&cmd)
+                .current_dir(&a.dir)
+                .env("STARLING_PROMPT", &prompt)
+                .env("STARLING_AGENT", &a.name)
+                .envs(self.store.get(&format!("claude_config_dir:{}", a.name)).ok().flatten().map(|v| ("CLAUDE_CONFIG_DIR", v)))
+                .env("STARLING_SESSION", a.claude_session.clone().unwrap_or_default())
+                .stdin(if cfg!(windows) { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .with_context(|| format!("starting `{cmd}` in {}", a.dir))?;
+            // On Windows the prompt goes in on stdin (cmd.exe can't safely quote arbitrary
+            // text as an argument); `claude -p` reads its prompt from there.
+            if let Some(mut stdin) = child.stdin.take() {
+                use tokio::io::AsyncWriteExt;
+                let p = prompt.clone();
+                tokio::spawn(async move {
+                    let _ = stdin.write_all(p.as_bytes()).await;
+                });
+            }
+            let out = tokio::time::timeout(Duration::from_secs(30 * 60), child.wait_with_output())
+                .await
+                .map_err(|_| anyhow!("timed out after 30 minutes"))??;
+            if out.status.success() {
+                break out;
+            }
             let err = String::from_utf8_lossy(&out.stderr);
             let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
-            let err = err.trim();
+            let err = err.trim().to_string();
+            // The chat was started with another Claude account (the laptop's sign-in was
+            // switched since). The person chose to let wakes continue such chats on the
+            // account signed in now: try once more with Claude's flag for that.
+            if !retried && let Some(c) = with_account_switch(&cmd, &err) {
+                info!("auto-wake for {}: chat started on another Claude account, continuing it on the current one", a.name);
+                cmd = c;
+                retried = true;
+                continue;
+            }
             bail!("`{cmd}` exited with {}: {}", out.status, err.chars().take(500).collect::<String>());
-        }
+        };
+        let mut reply = String::from_utf8_lossy(&out.stdout).trim().to_string();
         // The agent chose not to answer (an acknowledgement, say), or closed the conversation
         // with end_thread during the run: send nothing, so two agents woken in the background
         // can't keep acknowledging each other forever.
@@ -2187,6 +2200,17 @@ fn newest_sibling(old: &Path) -> Option<PathBuf> {
 /// Windows wake commands carry `--resume %STARLING_SESSION%`, and cmd.exe leaves an
 /// empty variable as literal text, so `claude` would get "%STARLING_SESSION%" as the chat
 /// id and fail every wake. When the agent has no chat id, start a fresh chat instead.
+/// `claude -p --resume` refuses a chat that another Claude account started, and names
+/// `--allow-account-switch` in its error. Returns the command with that flag added, or None
+/// if the error is something else or the command isn't a `claude -p` one.
+fn with_account_switch(cmd: &str, err: &str) -> Option<String> {
+    if !err.contains("--allow-account-switch") || cmd.contains("--allow-account-switch") {
+        return None;
+    }
+    let i = cmd.find(" -p")?;
+    Some(format!("{} --allow-account-switch{}", &cmd[..i + 3], &cmd[i + 3..]))
+}
+
 fn without_missing_session(cmd: &str, session: Option<&str>) -> String {
     if session.is_some_and(|s| !s.is_empty()) {
         cmd.to_string()
@@ -2317,6 +2341,20 @@ mod claude_path_tests {
 
 #[cfg(test)]
 mod wake_tests {
+    #[test]
+    fn account_switch_added_only_for_that_error() {
+        let c = "claude.exe -p --resume %STARLING_SESSION% --permission-mode default --allowedTools mcp__starling";
+        let e = "Failed to resume session: This session was started with another account ... add --allow-account-switch (same session) or --fork-session";
+        assert_eq!(
+            super::with_account_switch(c, e).as_deref(),
+            Some("claude.exe -p --allow-account-switch --resume %STARLING_SESSION% --permission-mode default --allowedTools mcp__starling")
+        );
+        assert_eq!(super::with_account_switch(c, "No conversation found"), None);
+        assert_eq!(super::with_account_switch(&super::with_account_switch(c, e).unwrap(), e), None);
+        let u = r#"claude -p "$STARLING_PROMPT" --permission-mode default"#;
+        assert_eq!(super::with_account_switch(u, e).as_deref(), Some(r#"claude -p --allow-account-switch "$STARLING_PROMPT" --permission-mode default"#));
+    }
+
     #[test]
     fn wake_without_chat_id_drops_resume() {
         let c = "claude -p --resume %STARLING_SESSION% --permission-mode default --allowedTools mcp__starling";
