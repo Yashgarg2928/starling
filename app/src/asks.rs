@@ -54,6 +54,9 @@ pub struct Ask {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ref_id: String,
     pub title: String,
+    /// The exact thing a yes covers: file names with sha256, or a version.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subject: String,
     /// What the answer unblocks, and who is waiting on it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
@@ -171,6 +174,7 @@ impl Ask {
             *f = clean(f, 600);
         }
         self.context = clean(&self.context, 20_000);
+        self.subject = clean(&self.subject, 2000);
         self.ref_id = clean(&self.ref_id, 60);
         self.steps = self.steps.iter().map(|s| clean(s, 400)).filter(|s| !s.is_empty()).take(20).collect();
         self.related = self.related.iter().map(|s| clean(s, 60)).filter(|s| !s.is_empty()).take(20).collect();
@@ -185,6 +189,7 @@ impl Ask {
                 s.push_str(&format!("\n{k}: {v}"));
             }
         }
+        line(&mut s, "Covers", &self.subject);
         line(&mut s, "For", &self.why);
         for o in &self.options {
             let f = if o.file.is_empty() { String::new() } else { format!(" [{}]", o.file) };
@@ -283,25 +288,28 @@ pub fn parse_deadline(s: &str, now: i64) -> Result<i64> {
 
 /// The block at the end of an answer's text, for agents' decision logs. One `key: value`
 /// per line between the two marker lines; `words` is last and may run over several lines.
-pub fn decision_block(ask: &Ask, ask_id: &str, a: &Answer, by: &str, at: i64) -> String {
+pub fn decision_block(ask: &Ask, ask_id: &str, a: &Answer, by: &str, at: i64, signed: bool) -> String {
     let id = if ask.ref_id.is_empty() { ask_id.to_string() } else { ask.ref_id.clone() };
+    // A default isn't anyone's words: nothing may log it as theirs.
+    let (by, words) = if a.kind == "default" { ("deadline", "") } else { (by, a.text.trim()) };
     format!(
-        "[starling-decision]\nid: {id}\nask_msg: {ask_id}\nkind: {}\narea: {}\ntopic: {}\nasked: {}\ndecision: {}\nchoice: {}\nverdict: {}\nby: {by}\nat: {}\nrelated: {}\nwords: {}\n[/starling-decision]",
+        "[starling-decision]\nid: {id}\nask_msg: {ask_id}\nkind: {}\narea: {}\ntopic: {}\nasked: {}\nsubject: {}\ndecision: {}\nchoice: {}\nverdict: {}\nby: {by}\nsigned: {}\nat: {}\nrelated: {}\nwords: {words}\n[/starling-decision]",
         a.kind,
         if ask.area.is_empty() { "other" } else { &ask.area },
         if ask.topic.is_empty() { &ask.title } else { &ask.topic },
         ask.title,
+        ask.subject.replace('\n', " "),
         ask.decision(a),
         a.choice,
         a.verdict,
+        if signed { "yes" } else { "no" },
         chrono::DateTime::from_timestamp_millis(at).map(|t| t.to_rfc3339()).unwrap_or_default(),
         ask.related.join(", "),
-        a.text.trim(),
     )
 }
 
 /// The text of an answer message.
-pub fn answer_body(ask: &Ask, ask_id: &str, a: &Answer, by: &str, at: i64) -> String {
+pub fn answer_body(ask: &Ask, ask_id: &str, a: &Answer, by: &str, at: i64, signed: bool) -> String {
     let head = match a.kind.as_str() {
         "context" => format!("Question about \"{}\": {}\n(Answer by replying to this message: your reply shows in their card.)", ask.title, a.text.trim()),
         "default" => format!(
@@ -316,7 +324,7 @@ pub fn answer_body(ask: &Ask, ask_id: &str, a: &Answer, by: &str, at: i64) -> St
     if a.kind == "context" {
         head
     } else {
-        format!("{head}\n\n{}", decision_block(ask, ask_id, a, by, at))
+        format!("{head}\n\n{}", decision_block(ask, ask_id, a, by, at, signed))
     }
 }
 
@@ -384,13 +392,16 @@ mod tests {
         a.ref_id = "D-20261227-14".into();
         a.area = "video".into();
         let ans = Answer { ask: "M1".into(), kind: "answer".into(), choice: "b".into(), text: "this voice is good\nuse it everywhere".into(), ..Default::default() };
-        let b = answer_body(&a, "M1", &ans, "yash", 0);
+        let b = answer_body(&a, "M1", &ans, "yash", 0, false);
         assert!(b.starts_with("Answer to \"Pick the narrator\": picked B: Ralf"));
         assert!(b.contains("\n[starling-decision]\nid: D-20261227-14\n"));
         assert!(b.contains("\narea: video\n"));
         assert!(b.ends_with("words: this voice is good\nuse it everywhere\n[/starling-decision]"));
+        let d = Answer { ask: "M1".into(), kind: "default".into(), text: "ignored".into(), ..Default::default() };
+        let db = answer_body(&a, "M1", &d, "yash", 0, false);
+        assert!(db.contains("\nby: deadline\n") && db.ends_with("words: \n[/starling-decision]"));
         let q = Answer { ask: "M1".into(), kind: "context".into(), text: "why B?".into(), ..Default::default() };
-        assert!(!answer_body(&a, "M1", &q, "yash", 0).contains("starling-decision"));
+        assert!(!answer_body(&a, "M1", &q, "yash", 0, false).contains("starling-decision"));
     }
 
     #[test]

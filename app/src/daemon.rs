@@ -75,7 +75,7 @@ pub struct Daemon {
     /// Files fetched on demand for the console (message id + index), to avoid parallel fetches.
     fetching: tokio::sync::Mutex<()>,
     /// Messages waiting for their signature: id -> (human, to, body, reply_to, created_at).
-    to_sign: Mutex<HashMap<String, (String, String, String, Option<String>, i64)>>,
+    to_sign: Mutex<HashMap<String, (String, String, String, Option<String>, i64, Option<crate::asks::Answer>)>>,
     /// Agents' work on other laptops (address -> snapshot), as they shared it.
     work_seen: Mutex<HashMap<String, crate::work::Snapshot>>,
     /// Local agents: (transcript change time, when sent) last shared with the mesh.
@@ -624,7 +624,7 @@ impl Daemon {
 
     /// Get a message ready to sign: fix its id, time and recipient, and remember them for
     /// a few minutes. Returns the id and the WebAuthn challenge.
-    pub fn sign_prepare(&self, human: &str, to: &str, body: &str, reply_to: Option<String>) -> Result<(String, String)> {
+    pub fn sign_prepare(&self, human: &str, to: &str, body: &str, reply_to: Option<String>, answer: Option<crate::asks::Answer>) -> Result<(String, String)> {
         if body.trim().is_empty() || body.len() > MAX_BODY {
             bail!("write the message first");
         }
@@ -635,17 +635,46 @@ impl Daemon {
         let payload = crate::sign::msg_payload(&id, &from, &to, body, reply_to.as_deref(), at);
         let mut p = self.to_sign.lock().unwrap();
         p.retain(|_, v| at - v.4 < 10 * 60_000);
-        p.insert(id.clone(), (human.to_string(), to, body.to_string(), reply_to, at));
+        p.insert(id.clone(), (human.to_string(), to, body.to_string(), reply_to, at, answer));
         Ok((id, crate::sign::challenge(&payload)))
     }
 
     /// Send a message prepared with sign_prepare, with the person's signature.
     pub async fn send_signed(self: &Arc<Self>, human: &str, id: &str, sig: crate::sign::Sig) -> Result<StoredMsg> {
-        let (h, to, body, reply_to, at) = self.to_sign.lock().unwrap().remove(id).ok_or_else(|| anyhow!("that message expired: sign it again"))?;
+        let (h, to, body, reply_to, at, answer) = self.to_sign.lock().unwrap().remove(id).ok_or_else(|| anyhow!("that message expired: sign it again"))?;
         if h != human {
             bail!("not your message");
         }
-        self.send_ex(human, true, &to, &body, reply_to, vec![], SendFlags { signed: Some((id.to_string(), at, sig)), ..Default::default() }).await
+        let m = self
+            .send_ex(human, true, &to, &body, reply_to, vec![], SendFlags { signed: Some((id.to_string(), at, sig)), answer: answer.clone(), ..Default::default() })
+            .await?;
+        if let Some(a) = answer {
+            self.answer_copies(human, &a, &body, Some(m.env.id.clone())).await;
+        }
+        Ok(m)
+    }
+
+    /// The agents named in an ask's `acts` get the person's answer too: when it was signed,
+    /// as that signed message passed on (so their laptops check the signature themselves).
+    pub async fn answer_copies(self: &Arc<Self>, human: &str, a: &crate::asks::Answer, text: &str, signed_id: Option<String>) {
+        if a.kind == "context" {
+            return;
+        }
+        let Ok(Some(m)) = self.store.get_msg(&a.ask) else { return };
+        let Some(ask) = m.env.ask.as_deref() else { return };
+        for to in ask.acts.iter().filter(|x| **x != m.env.from) {
+            let flags = SendFlags { answer: Some(a.clone()), forward: signed_id.clone(), ..Default::default() };
+            let r = match Box::pin(self.send_ex(human, true, to, text, None, vec![], flags)).await {
+                Err(e) if signed_id.is_some() => {
+                    warn!("signed answer copy to {to}: {e:#}; sending it unsigned");
+                    Box::pin(self.send_ex(human, true, to, text, None, vec![], SendFlags { answer: Some(a.clone()), ..Default::default() })).await
+                }
+                r => r,
+            };
+            if let Err(e) = r {
+                warn!("answer copy to {to}: {e:#}");
+            }
+        }
     }
 
     /// Sharing this laptop's agents' work (what they run, files, plan) with the other laptops.
@@ -1142,14 +1171,12 @@ impl Daemon {
                 continue;
             }
             let a = crate::asks::Answer { ask: m.env.id.clone(), kind: "default".into(), ..Default::default() };
-            let text = crate::asks::answer_body(ask, &m.env.id, &a, human, now);
-            let flags = || SendFlags { answer: Some(a.clone()), ..Default::default() };
-            match Box::pin(self.send_ex(human, true, &m.env.from, &text, Some(m.env.id.clone()), vec![], flags())).await {
+            let text = crate::asks::answer_body(ask, &m.env.id, &a, human, now, false);
+            let flags = SendFlags { answer: Some(a.clone()), ..Default::default() };
+            match Box::pin(self.send_ex(human, true, &m.env.from, &text, Some(m.env.id.clone()), vec![], flags)).await {
                 Ok(_) => {
                     info!("ask {} to {human}: deadline passed, default applied", m.env.id);
-                    for to in ask.acts.iter().filter(|x| **x != m.env.from) {
-                        let _ = Box::pin(self.send_ex(human, true, to, &text, None, vec![], flags())).await;
-                    }
+                    Box::pin(self.answer_copies(human, &a, &text, None)).await;
                 }
                 Err(e) => {
                     warn!("ask {}: couldn't apply its default: {e:#}", m.env.id);

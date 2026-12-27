@@ -390,17 +390,22 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             if !a.choice.is_empty() && ask.option(&a.choice).is_none() {
                 bail!("no option {:?}", a.choice);
             }
-            let text = crate::asks::answer_body(&ask, &id, &a, &who, crate::proto::now_ms());
-            let flags = || crate::daemon::SendFlags { answer: Some(a.clone()), ..Default::default() };
-            let sent = d.send_ex(&who, true, &m.env.from, &text, Some(id.clone()), vec![], flags()).await?;
-            // The agents that act on it get the person's own answer too.
-            if a.kind != "context" {
-                for to in ask.acts.iter().filter(|x| **x != m.env.from) {
-                    if let Err(e) = d.send_ex(&who, true, to, &text, None, vec![], flags()).await {
-                        tracing::warn!("answer copy to {to}: {e:#}");
-                    }
+            // Signed with the person's fingerprint or PIN: prepare it here, send with send_signed.
+            if p.get("sign").and_then(|v| v.as_bool()).unwrap_or(false) && a.kind != "context" {
+                let h = signer_name(&who, is_human)?;
+                let text = crate::asks::answer_body(&ask, &id, &a, &h, crate::proto::now_ms(), true);
+                let (sid, challenge) = d.sign_prepare(&h, &m.env.from, &text, Some(id.clone()), Some(a))?;
+                let rp = s(p, "rp_id").unwrap_or_default();
+                let creds: Vec<String> = d.store.trusted_keys()?.into_iter().filter(|k| k.human == h && (rp.is_empty() || k.rp_id == rp)).map(|k| k.cred).collect();
+                if creds.is_empty() {
+                    bail!("no signing key for you on this device yet");
                 }
+                d.human_read(&[id]).await.ok();
+                return Ok(json!({"id": sid, "challenge": challenge, "creds": creds}));
             }
+            let text = crate::asks::answer_body(&ask, &id, &a, &who, crate::proto::now_ms(), false);
+            let sent = d.send_ex(&who, true, &m.env.from, &text, Some(id.clone()), vec![], crate::daemon::SendFlags { answer: Some(a.clone()), ..Default::default() }).await?;
+            d.answer_copies(&who, &a, &text, None).await;
             d.human_read(&[id]).await.ok();
             json!({"id": sent.env.id, "status": status_of(&sent)})
         }
@@ -591,7 +596,7 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         // ---- signed messages (passkeys) ----
         "sign_prepare" => {
             let h = signer_name(&who, is_human)?;
-            let (id, challenge) = d.sign_prepare(&h, &s(p, "to").unwrap_or_default(), &s(p, "text").unwrap_or_default(), s(p, "reply_to"))?;
+            let (id, challenge) = d.sign_prepare(&h, &s(p, "to").unwrap_or_default(), &s(p, "text").unwrap_or_default(), s(p, "reply_to"), None)?;
             let rp = s(p, "rp_id").unwrap_or_default();
             let creds: Vec<String> = d.store.trusted_keys()?.into_iter().filter(|k| k.human == h && (rp.is_empty() || k.rp_id == rp)).map(|k| k.cred).collect();
             if creds.is_empty() {

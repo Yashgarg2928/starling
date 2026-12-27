@@ -271,6 +271,7 @@ fn tools() -> Value {
             "to": {"type": "string", "description": "The person's name: yash, madhvan..."},
             "kind": {"type": "string", "enum": ["review", "pick", "approve", "do", "info", "confirm", "report"], "description": "review: look at or listen to something (attach it), then yes / change / no. pick: choose one of the options. approve: yes or no to posting, publishing, spending, accepting terms, deleting (never has a default). do: something only they can do (give steps). info: you need a fact, link, name or file. confirm: you'll go ahead unless they stop you (needs default + deadline). report: for their information, no answer needed."},
             "title": {"type": "string", "description": "One line: what you need from them."},
+            "subject": {"type": "string", "description": "The exact thing a yes covers: file names with sha256, or a version (e.g. \"app 1.0.3, sha256 ab12...\"). Shown on the card and carried in the answer's block."},
             "why": {"type": "string", "description": "What their answer unblocks, and who is waiting on it."},
             "options": {"type": "array", "description": "For pick (and optionally review/approve): the choices. Each: {id (short, e.g. A), label, file (name of one of the attached files, shown with a player), note}. Plain strings work too.", "items": {}},
             "recommend": {"type": "string", "description": "What you recommend, and in a few words why."},

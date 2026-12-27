@@ -1034,6 +1034,7 @@ function askCardHtml(m){
   const th = askThread(m).map(({q, replies})=>`<div class="aq"><div class="qq"><span class="k">You asked</span>${esc(q.answer.text)}</div>${replies.length ? replies.map(r=>`<div class="qa txt">${esc(r.body)}</div>${filesHtml(r)}`).join('') : `<div class="qa wait">Waiting for ${esc(local(m.from))}'s answer</div>`}</div>`).join('');
   return `<div class="top"><span class="kind k-${esc(a.kind)}">${esc(KIND_WORD[a.kind]||'Ask')}</span><button class="who" data-act="open" data-a="${esc(m.from)}">${esc(local(m.from))}</button>${ref}<span class="meta">${ago(m.created_at)}</span></div>
     <div class="atitle">${esc(a.title)}</div>
+    ${a.subject?`<div class="arow"><span class="k">Covers</span><span class="txt">${esc(a.subject)}</span></div>`:''}
     ${a.why?`<div class="arow"><span class="k">For</span><span>${esc(a.why)}</span></div>`:''}
     ${files}${opts}${steps}${rec}${due}${ctx}${th}`;
 }
@@ -1928,12 +1929,20 @@ document.addEventListener('click', async e=>{
       if (q && !text) return ta.focus();
       if (!q && kind==='answer' && (verdict==='change' || m.ask.kind==='info') && !text){ toast(verdict==='change' ? 'Say what to change' : 'Type your answer'); return ta.focus(); }
       el.disabled = true;
-      try{ await api(BASE+'/api/answer', {ask:id, kind, verdict, choice, text});
+      // Approvals, and anything naming the exact item a yes covers, go out signed with your
+      // fingerprint when this device has a signing key: the acting agent sees your own yes.
+      const sign = !q && kind==='answer' && (m.ask.kind==='approve' || !!m.ask.subject) && mySignCreds().length>0 && canPasskey();
+      try{
+        if (sign){
+          const p = await api(BASE+'/api/answer', {ask:id, kind, verdict, choice, text, sign:true, rp_id: location.hostname});
+          const sig = await assertWith(p.challenge, p.creds);
+          await signApi('send_signed', {id: p.id, sig});
+        } else await api(BASE+'/api/answer', {ask:id, kind, verdict, choice, text});
         delete ui.drafts[(q?'c':'n')+id]; if (ta) ta.value = '';
         if (q){ card.querySelector('.askq').classList.add('hidden'); toast('Asked '+local(m.from)); }
         else { m.resolved = true; m.read = true; toast(kind==='done' ? 'Closed' : 'Sent to '+local(m.from)); }
         dirty = true; render(); refresh(); }
-      catch(err){ toast(err.message); } finally{ el.disabled=false; }
+      catch(err){ toast(err.name==='NotAllowedError' ? 'Signing cancelled' : err.message); } finally{ el.disabled=false; }
       break; }
     case 'filter': ui.filter = el.dataset.f; render(); break;
     case 'tsend': sendThread(el.closest('.thread').dataset.addr); break;

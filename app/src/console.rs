@@ -347,10 +347,13 @@ async fn resolve(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMa
 async fn answer(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<Value>) -> ApiResult {
     let caller = check(&d, &method, &headers)?;
     let mut p = json!({});
-    for k in ["ask", "kind", "choice", "verdict", "text"] {
+    for k in ["ask", "kind", "choice", "verdict", "text", "rp_id"] {
         if let Some(v) = b.get(k).and_then(|v| v.as_str()) {
             p[k] = json!(v);
         }
+    }
+    if let Some(v) = b.get("sign").and_then(|v| v.as_bool()) {
+        p["sign"] = json!(v);
     }
     Ok(Json(dispatch(&d, &caller, "answer", &p).await.map_err(err)?))
 }
