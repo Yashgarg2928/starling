@@ -289,6 +289,36 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             json!({"id": m.env.id, "to": m.env.to, "status": status_of(&m)})
         }
         "history" | "search_history" | "read_message" => central_history(d, caller, &my_addr, method, p)?,
+        // ---------- Starling Mind: the library of saved reels, posts, links and files ----------
+        "mind_search" | "mind_get" | "mind_add" | "mind_update" | "mind_attach" | "mind_rm" | "mind_facets" => {
+            let by = if is_human { d.central_human(&who) } else { my_addr.clone() };
+            match method {
+                "mind_search" => crate::mind::search(d, p)?,
+                "mind_facets" => crate::mind::facets(d)?,
+                "mind_get" => {
+                    let id = s(p, "id").ok_or_else(|| anyhow!("give the card's id"))?;
+                    let it = d.store.mind_get(&id)?.filter(|i| !i.deleted).ok_or_else(|| anyhow!("no card {id:?} in Mind"))?;
+                    serde_json::to_value(&it)?
+                }
+                "mind_add" => {
+                    let (it, created) = crate::mind::add(d, &by, p).await?;
+                    json!({"created": created, "id": it.id, "card": crate::mind::brief(&it, None),
+                           "next": if created { "Fill it in with mind_update (title, summary, key_points, mentions, tags, useful_for, verdict, status=ready)." } else { "Already saved: this is the existing card." }})
+                }
+                "mind_update" => json!({"card": crate::mind::brief(&crate::mind::update(d, &by, p).await?, None)}),
+                "mind_attach" => {
+                    let it = crate::mind::attach(d, &by, p).await?;
+                    json!({"card": crate::mind::brief(&it, None), "resources": it.resources.iter().map(|r| json!({"kind": r.kind, "title": r.title})).collect::<Vec<_>>()})
+                }
+                _ => {
+                    if !is_human {
+                        bail!("only a human can delete a card");
+                    }
+                    crate::mind::remove(d, &by, p).await?;
+                    json!("deleted")
+                }
+            }
+        }
         // ---------- share keys: sending from other apps' Share menus (an Apple Shortcut) ----------
         "share_keys" => {
             let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can see share keys"))?);

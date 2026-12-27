@@ -112,6 +112,55 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .fwdq{border-left:2px solid var(--green);padding:4px 0 4px 10px;margin-top:6px}
 .keyrow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .via{font-size:11.5px;font-weight:600;color:var(--dim);margin:0 0 4px}
+/* Mind: the library */
+.mind{display:flex;height:100%;min-height:0}
+.mind .mlist{flex:1;min-width:0;overflow-y:auto;padding-bottom:40px}
+.mind .mdetail{display:none;width:460px;flex:0 0 460px;border-left:1px solid var(--line);overflow-y:auto;padding:0 18px 40px}
+.mind.open .mdetail{display:block}
+.mind .vh .sub{color:var(--dim);font-size:13.5px}
+.msearch{padding:6px 16px 4px}
+.mchips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px 6px}
+.mchip{height:30px;padding:0 11px;border-radius:15px;background:var(--s2);color:var(--dim);font-size:13px;font-weight:600}
+.mchip.on{background:var(--text);color:var(--bg)}
+.mchip i{font-style:normal;opacity:.6;margin-left:5px}
+.mrow{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.mrow:hover,.mrow.sel{background:var(--s1)}
+.mthumb{flex:0 0 96px;width:96px;height:96px;border-radius:10px;background:var(--s2);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:12px;font-weight:700}
+.mthumb img{width:100%;height:100%;object-fit:cover}
+.mrow .mm{flex:1;min-width:0}
+.mrow .mt{font-weight:650;font-size:15px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.mmeta{color:var(--faint);font-size:12px;font-weight:600;margin:2px 0 4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.msrc{color:var(--dim);letter-spacing:.3px}
+.mstate{color:var(--amber)}
+.mstate.bad{color:var(--red)}
+.mrow .ms{color:var(--dim);font-size:13.5px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.mverd{font-size:13px;margin-top:4px;color:var(--text)}
+.mtags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.mtag{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:9px;background:var(--s2);color:var(--dim)}
+.mtag.use{background:rgba(62,207,122,.12);color:var(--green)}
+.mmatch{font-size:12.5px;color:var(--faint);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mmatch b{color:var(--text);font-weight:600}
+.mempty{padding:40px 16px;color:var(--dim);text-align:center}
+.mdetail h2{font-size:19px;line-height:1.3;margin:18px 0 4px}
+.mdetail .mtop{display:flex;align-items:center;gap:8px;padding-top:12px}
+.mdetail .mtop .grow{flex:1}
+.mdetail .lbl2{color:var(--faint);font-size:12px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;margin:18px 0 6px}
+.mdetail p,.mdetail li{font-size:14.5px;line-height:1.5}
+.mdetail ul{margin:0;padding-left:18px}
+.mdetail .mnote{background:var(--s1);border-radius:10px;padding:10px 12px;font-size:14px;color:var(--dim)}
+.mres{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.mres .rn{flex:1;min-width:0}
+.mres .rn div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mres .rk{color:var(--faint);font-size:12px;font-weight:600}
+.mres .btn{height:32px;padding:0 10px;font-size:13px}
+.mdetail details{margin-top:8px}
+.mdetail summary{cursor:pointer;color:var(--dim);font-size:13.5px;font-weight:600}
+.mdetail pre{white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,monospace;background:var(--s1);border-radius:10px;padding:10px;max-height:360px;overflow:auto}
+@media (max-width:899px){
+  .mind.open .mlist{display:none}
+  .mind .mdetail{width:auto;flex:1;border-left:0;padding:0 16px 90px}
+  .mthumb{flex-basis:64px;width:64px;height:64px}
+}
 .codebox{width:100%;min-height:64px;padding:10px 12px;border-radius:12px;background:var(--s2);border:1px solid var(--line);font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;resize:none;outline:none}
 .steps{margin:12px 0 0;padding-left:20px;color:var(--dim);font-size:14px}
 .steps li{margin:0 0 6px}
@@ -371,6 +420,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
       <button class="nav" data-go="needs">Needs you<span class="count hidden" data-badge="needs"></span></button>
       <button class="nav" data-go="agents">Agents<span class="count unread hidden" data-badge="unread"></span></button>
       <button class="nav" data-go="activity">Activity</button>
+      <button class="nav" data-go="mind">Mind</button>
       <button class="nav hidden" data-go="setup" data-admin>Setup</button>
     </aside>
     <div id="view"></div>
@@ -381,6 +431,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
     <button data-go="needs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>Needs you<span class="count hidden" data-badge="needs"></span></button>
     <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents<span class="count unread hidden" data-badge="unread"></span></button>
     <button data-go="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Activity</button>
+    <button data-go="mind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.5h11v15l-5.5-3.6-5.5 3.6z"/></svg>Mind</button>
     <button data-go="setup" data-admin class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Setup</button>
   </nav>
 </div>
@@ -665,7 +716,7 @@ function onRoute(){
     const open = ()=> S ? shareComposeSheet(sh[1]) : setTimeout(open, 300); open(); return; }
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
-  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','setup'].includes(v)?v:'agents'}; }
+  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','mind','setup'].includes(v)?v:'agents'}; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
@@ -689,7 +740,7 @@ function render(){
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
   const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
   document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
-  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central');
+  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central' || route.v==='mind');
   document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
 
   // On wide screens chats live in the panes on the right (side by side); on phones a chat
@@ -699,7 +750,7 @@ function render(){
     if (route.v==='thread'){ const a = route.addr; route = {v: route.from||'agents'}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
     document.querySelector('main').classList.toggle('split', ui.panes.length > 1);
     mountView(v, route.v);
-    if (route.v !== 'setup' && route.v !== 'central') renderPanes(); // hidden then: don't mark anything seen
+    if (route.v !== 'setup' && route.v !== 'central' && route.v !== 'mind') renderPanes(); // hidden then: don't mark anything seen
   } else {
     if (route.v==='thread'){ if(mounted!=='t:'+route.addr){ mounted='t:'+route.addr; v.innerHTML=''; mountThread(v, route.addr); } updateThread(v, route.addr); }
     else mountView(v, route.v);
@@ -1092,6 +1143,135 @@ function signSheet(){
         <p class="p">${mine.some(k=>k.trusted) ? 'You already have a key, so this one has to be approved with it before it signs.' : 'Your first key is trusted right away. Add it yourself, now: after that, a new key needs your approval with a fingerprint.'}</p>`
       : `<p class="p">${/^[\d.]+$/.test(location.hostname) ? 'Open the console at http://localhost:'+(location.port||80)+' (not 127.0.0.1) to set up signing on this laptop.' : 'This browser cannot use passkeys.'}</p>`}</div>
     <div style="display:flex;justify-content:flex-end"><button class="link" data-act="close">Close</button></div>`);
+}
+
+
+// ---------- Mind: the library of saved reels, posts, links and files ----------
+const MD = {q:'', f:{}, cards:[], facets:null, sel:null, full:{}, t:null, loading:false};
+const MSRC = {instagram:'IG', youtube:'YT', x:'X', web:'Web', file:'File', text:'Text'};
+const MSTATE = {new:'Not read yet', reading:'Reading this post', failed:"Couldn't read this post"};
+const mdApi = (method, params) => api(BASE+'/api/mind', {method, params: params||{}});
+function mdHost(u){ try{ return new URL(u).hostname.replace(/^www\./,''); }catch{ return ''; } }
+function mdTitle(c){ return c.title || c.caption || mdHost(c.url) || 'Untitled'; }
+function mdThumb(c){
+  const t = c.thumbnail||'';
+  const src = /^https?:/.test(t) ? t : t ? `${BASE}/api/mind/file?id=${encodeURIComponent(c.id)}&r=thumb` : '';
+  return `<div class="mthumb">${src ? `<img src="${esc(src)}" referrerpolicy="no-referrer" loading="lazy" alt="" onerror="this.remove()">` : ''}${esc(MSRC[c.source]||'')}</div>`;
+}
+function mdMatch(m){ return esc(m||'').replace(/\[/g,'<b>').replace(/\]/g,'</b>'); }
+MOUNT.mind = v => {
+  v.innerHTML = `<div class="mind" id="mdBox"><div class="mlist">
+    <div class="vh"><h1>Mind</h1><span class="sub" id="mdCount"></span><button class="act" data-act="md-add">Save a link</button></div>
+    <div class="msearch"><input class="field" id="mdQ" autocomplete="off" placeholder="Search what you remember, e.g. a Blender tool for agents" value="${esc(MD.q)}"></div>
+    <div class="mchips" id="mdChips"></div><div id="mdRows"></div></div><div class="mdetail" id="mdDetail"></div></div>`;
+  $('mdQ').addEventListener('input', e=>{ MD.q = e.target.value; clearTimeout(MD.t); MD.t = setTimeout(mdLoad, 250); });
+  mdLoad(); if (MD.sel) mdOpen(MD.sel);
+};
+UPDATE.mind = () => {};
+setInterval(()=>{ if (!document.hidden && route.v==='mind' && !MD.loading) mdLoad(true); }, 15000);
+async function mdLoad(quiet){
+  MD.loading = true;
+  const qs = new URLSearchParams({q: MD.q, ...MD.f});
+  try{ const r = await api(`${BASE}/api/mind?${qs}`); MD.cards = r.cards||[]; MD.facets = r.facets; }
+  catch(e){ if(!quiet) toast(e.message); }
+  finally{ MD.loading = false; }
+  mdRender();
+}
+function mdRender(){
+  if (!$('mdRows')) return;
+  const fc = MD.facets || {}, total = fc.total||0;
+  $('mdCount').textContent = total ? `${total} saved` : '';
+  const chip = (k, val, label, n) => `<button class="mchip${(MD.f[k]||'')===val?' on':''}" data-act="md-f" data-k="${k}" data-v="${esc(val)}">${esc(label)}${n!=null?`<i>${n}</i>`:''}</button>`;
+  const any = !Object.values(MD.f).some(Boolean);
+  let chips = `<button class="mchip${any?' on':''}" data-act="md-f" data-k="" data-v="">All</button>`;
+  for (const [u,n] of Object.entries(fc.useful_for||{}).sort((a,b)=>b[1]-a[1])) chips += chip('useful_for', u, 'For '+u, n);
+  for (const [s,n] of Object.entries(fc.sources||{})) chips += chip('source', s, MSRC[s]||s, n);
+  chips += chip('status', 'new', 'Not read yet');
+  $('mdChips').innerHTML = chips;
+  const rows = MD.cards.map(c=>{
+    const st = MSTATE[c.status];
+    return `<div class="mrow${MD.sel===c.id?' sel':''}" data-act="md-open" data-id="${esc(c.id)}">${mdThumb(c)}<div class="mm">
+      <div class="mt">${esc(mdTitle(c))}</div>
+      <div class="mmeta"><span class="msrc">${esc(MSRC[c.source]||c.source)}</span>${st?`<span class="mstate${c.status==='failed'?' bad':''}">${esc(st)}</span>`:''}<span>${ago(c.created_at)==='now'?'just now':ago(c.created_at)+' ago'}</span>${c.resources?`<span>${c.resources} resource${c.resources>1?'s':''}</span>`:''}</div>
+      ${c.summary?`<div class="ms">${esc(c.summary)}</div>`:''}
+      ${c.verdict?`<div class="mverd">${esc(c.verdict)}</div>`:''}
+      ${(c.useful_for||[]).length||(c.tags||[]).length?`<div class="mtags">${(c.useful_for||[]).map(u=>`<span class="mtag use">${esc(u)}</span>`).join('')}${(c.tags||[]).slice(0,5).map(t=>`<span class="mtag">${esc(t)}</span>`).join('')}</div>`:''}
+      ${c.match?`<div class="mmatch">${mdMatch(c.match)}</div>`:''}
+    </div></div>`; }).join('');
+  $('mdRows').innerHTML = rows || `<div class="mempty">${MD.q||!any ? 'Nothing matches. Try other words, or fewer filters.' : 'Nothing saved yet. Share a reel or link to Starling from any app, or tap Save a link.'}</div>`;
+}
+async function mdOpen(id){
+  MD.sel = id; $('mdBox')?.classList.add('open');
+  document.querySelectorAll('.mrow').forEach(r=>r.classList.toggle('sel', r.dataset.id===id));
+  let c;
+  try{ c = MD.full[id] = await mdApi('mind_get', {id}); }catch(e){ $('mdDetail').innerHTML = `<p class="mempty">${esc(e.message)}</p>`; return; }
+  if (MD.sel !== id) return;
+  const st = MSTATE[c.status], list = a => (a||[]).length ? `<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  const res = (c.resources||[]).map((r,i)=>`<div class="mres"><div class="rn"><div>${esc(r.title||r.kind)}</div><div class="rk">${esc(r.kind)}${r.url?' &middot; '+esc(mdHost(r.url)):''}</div></div>
+      ${r.text?`<button class="btn" data-act="md-copy" data-i="${i}">Copy</button>`:''}
+      ${r.url?`<a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open</a>`:''}
+      ${r.file?`<a class="btn" href="${BASE}/api/mind/file?id=${encodeURIComponent(c.id)}&r=${i}" target="_blank">Get</a>`:''}
+      <button class="btn" data-act="md-send" data-i="${i}">Send</button></div>`).join('');
+  $('mdDetail').innerHTML = `<div class="mtop"><button class="link" data-act="md-close">${wide()?'Close':'Back'}</button><span class="grow"></span>${c.url?`<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">Open original</a>`:''}</div>
+    <h2>${esc(mdTitle(c))}</h2>
+    <div class="mmeta"><span class="msrc">${esc(MSRC[c.source]||c.source)}</span>${c.author?`<span>${esc(c.author)}</span>`:''}${st?`<span class="mstate${c.status==='failed'?' bad':''}">${esc(st)}</span>`:''}<span>saved ${ago(c.created_at)==='now'?'just now':ago(c.created_at)+' ago'}${c.saved_by?' by '+esc(title(c.saved_by)):''}</span></div>
+    ${c.status==='failed'?`<p class="mnote">${esc(c.error||'The agent could not read this post.')} <button class="link" data-act="md-retry">Retry</button></p>`:''}
+    ${c.status==='new'?`<p class="mnote">Nobody has read this yet. <button class="link" data-act="md-retry">Ask my central AI to read it</button></p>`:''}
+    ${c.note?`<div class="lbl2">Your note</div><div class="mnote">${esc(c.note)}</div>`:''}
+    ${c.verdict?`<div class="lbl2">Verdict</div><p>${esc(c.verdict)}</p>`:''}
+    ${(c.useful_for||[]).length?`<div class="lbl2">Useful for</div><div class="mtags">${c.useful_for.map(u=>`<span class="mtag use">${esc(u)}</span>`).join('')}</div>`:''}
+    ${c.summary?`<div class="lbl2">What it is</div><p>${esc(c.summary)}</p>`:''}
+    ${(c.key_points||[]).length?`<div class="lbl2">Key points</div>${list(c.key_points)}`:''}
+    ${(c.mentions||[]).length?`<div class="lbl2">Mentions</div><p>${c.mentions.map(esc).join(', ')}</p>`:''}
+    ${res?`<div class="lbl2">Resources</div>${res}`:''}
+    ${(c.tags||[]).length?`<div class="lbl2">Tags</div><div class="mtags">${c.tags.map(t=>`<span class="mtag">${esc(t)}</span>`).join('')}</div>`:''}
+    ${c.caption?`<details><summary>Caption</summary><pre>${esc(c.caption)}</pre></details>`:''}
+    ${c.transcript?`<details><summary>Transcript</summary><pre>${esc(c.transcript)}</pre></details>`:''}
+    <div style="margin-top:28px"><button class="link" data-act="md-rm">Remove from Mind</button></div>`;
+  $('mdDetail').scrollTop = 0;
+}
+function mdClose(){ MD.sel = null; $('mdBox')?.classList.remove('open'); document.querySelectorAll('.mrow.sel').forEach(r=>r.classList.remove('sel')); }
+function mdAddSheet(){
+  sheet(`<h2>Save a link</h2><p class="p">Your central AI reads it and fills in the card. From your phone, the quickest way is Share, then Share to Starling.</p>
+    <input class="field" id="mdUrl" placeholder="https://..." autocomplete="off">
+    <textarea class="sheetta" id="mdNote" placeholder="A note (optional): why you saved it"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="md-save">Save</button></div>`);
+  setTimeout(()=>$('mdUrl')?.focus(), 50);
+}
+async function mdAskRead(id, url, note){
+  const to = S?.central?.agent; if (!to) return false;
+  await api(BASE+'/api/send', {to, text: `Please read this and fill in its Starling Mind card ${id} (mind_get, then mind_update with title, summary, key points, mentions, tags, useful_for, verdict, status ready; attach any resource it offers with mind_attach).${url?'\n\n'+url:''}${note?'\n\nMy note: '+note:''}`});
+  return true;
+}
+async function mdSave(btn){
+  const url = $('mdUrl').value.trim(), note = $('mdNote').value.trim();
+  if (!/^https?:\/\//.test(url)) return toast('Paste a link that starts with https://');
+  btn.disabled = true;
+  try{
+    const r = await mdApi('mind_add', {url, note});
+    closeSheet();
+    if (r.created){ const asked = await mdAskRead(r.id, url, note).catch(()=>false); toast(asked ? 'Saved. Your central AI will read it' : 'Saved'); }
+    else toast('Already saved');
+    await mdLoad(); mdOpen(r.id);
+  }catch(e){ toast(e.message); btn.disabled = false; }
+}
+function mdSendSheet(i){
+  const c = MD.full[MD.sel], r = c?.resources?.[i]; if (!r) return;
+  const list = agents(), central = S?.central?.agent;
+  const ordered = central ? [...list.filter(a=>a.address===central), ...list.filter(a=>a.address!==central)] : list;
+  ui.mdSend = {id: c.id, i};
+  sheet(`<h2>Send to an agent</h2><p class="p">${esc(r.title||r.kind)}, from "${esc(mdTitle(c))}".</p>
+    <select class="field" id="mdTo">${ordered.map(a=>`<option value="${esc(a.address)}">${esc(local(a.address))} (${esc(a.device)})${a.address===central?' - central AI':''}</option>`).join('')}</select>
+    <textarea class="sheetta" id="mdMsg" placeholder="What should it do with it? (optional)"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="md-send-go">Send</button></div>`);
+}
+async function mdSendGo(btn){
+  const {id, i} = ui.mdSend||{}, c = MD.full[id], r = c?.resources?.[i]; if (!r) return;
+  const to = $('mdTo').value, msg = $('mdMsg').value.trim();
+  const what = r.text ? `${r.title||r.kind}:\n\n${r.text}` : r.url ? `${r.title||r.kind}: ${r.url}` : `${r.title||r.kind} (a file on Mind card ${id}: use mind_get to find it)`;
+  const text = `${msg ? msg+'\n\n' : ''}From Starling Mind card ${id} ("${mdTitle(c)}"), ${what}`.slice(0, 60000);
+  btn.disabled = true;
+  try{ await api(BASE+'/api/send', {to, text}); closeSheet(); toast('Sent to '+local(to)); }catch(e){ toast(e.message); btn.disabled = false; }
 }
 
 // ---------- Share from other apps ----------
@@ -1611,6 +1791,16 @@ document.addEventListener('click', async e=>{
     case 'tsign': sendSigned(el.closest('.thread').dataset.addr, el); break;
     case 'signing': signSheet(); break;
     case 'sharing': shareKeysSheet(); break;
+    case 'md-open': mdOpen(el.dataset.id); break;
+    case 'md-close': mdClose(); break;
+    case 'md-f': { const k = el.dataset.k; if (!k) MD.f = {}; else if (MD.f[k]===el.dataset.v) delete MD.f[k]; else MD.f[k] = el.dataset.v; mdLoad(); break; }
+    case 'md-add': mdAddSheet(); break;
+    case 'md-save': mdSave(el); break;
+    case 'md-copy': { const r = MD.full[MD.sel]?.resources?.[+el.dataset.i]; if (!r) break; try{ await navigator.clipboard.writeText(r.text); toast('Copied'); }catch{ toast('Could not copy'); } break; }
+    case 'md-send': mdSendSheet(+el.dataset.i); break;
+    case 'md-send-go': mdSendGo(el); break;
+    case 'md-retry': { const c = MD.full[MD.sel]; if (!c) break; try{ await mdApi('mind_update', {id: c.id, status: 'new', error: ''}); toast(await mdAskRead(c.id, c.url, '') ? 'Asked your central AI to read it' : 'No central AI chosen: pick one in Central'); mdLoad(); mdOpen(c.id); }catch(e){ toast(e.message); } break; }
+    case 'md-rm': { if (!confirmTap(el)) return; try{ await mdApi('mind_rm', {id: MD.sel}); mdClose(); toast('Removed'); mdLoad(); }catch(e){ toast(e.message); } break; }
     case 'sk-new': newShareKey(el); break;
     case 'sk-get': getShortcut(); break;
     case 'sk-copy': { const t=$('skCode'); t.select(); try{ await navigator.clipboard.writeText(t.value); toast('Copied'); }catch{ document.execCommand('copy'); toast('Copied'); } break; }

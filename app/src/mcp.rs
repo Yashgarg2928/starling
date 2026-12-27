@@ -294,6 +294,31 @@ fn tools() -> Value {
           "required": ["query"]}},
         {"name": "read_message", "description": "Read-only, for a human's central AI only: one past message in full, by id.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+        {"name": "mind_search", "description": "Search Starling Mind, the humans' library of saved reels, shorts, posts, links and files: each card has an AI description, key points, mentions, tags, the projects it's useful for, a verdict and attached resources. Rough descriptions work (e.g. 'that reel about a Blender tool for agents'); `match` shows the phrase that matched. No query: newest first. Filters: useful_for (a project: video-pipeline, tdr, dasch, knomi, reel-club, starling), tag, source (instagram, youtube, x, web, file, text), status (new = nobody has read it yet, reading, ready, failed).",
+         "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string"}, "useful_for": {"type": "string"}, "tag": {"type": "string"},
+            "source": {"type": "string"}, "status": {"type": "string"}, "limit": {"type": "integer", "default": 20}}}},
+        {"name": "mind_get", "description": "One Starling Mind card in full: description, key points, mentions, tags, caption, transcript and resources (with their text).",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+        {"name": "mind_add", "description": "Save something to Starling Mind: a link (url), or text. If the link is saved already, returns that card (and adds your note). Then read it and fill the card in with mind_update.",
+         "inputSchema": {"type": "object", "properties": {
+            "url": {"type": "string"}, "text": {"type": "string", "description": "Text to keep (if there's no link), or the post's caption"},
+            "title": {"type": "string"}, "note": {"type": "string", "description": "Why it was saved (the human's words)"},
+            "tags": {"type": "array", "items": {"type": "string"}}, "useful_for": {"type": "array", "items": {"type": "string"}}}}},
+        {"name": "mind_update", "description": "Fill in or correct a Starling Mind card. Only the fields you give change. When you've read the post: title, author, summary (what it is and why it matters, a few sentences), key_points, mentions (tools, products, people, sites), tags (lowercase), useful_for (which of our projects: video-pipeline, tdr, dasch, knomi, reel-club, starling), verdict (one line: good for what, or 'not for us'), caption, transcript, thumbnail (https link or a file path on this laptop), then status=ready. If you couldn't read it: status=failed with error.",
+         "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "string"}, "title": {"type": "string"}, "author": {"type": "string"}, "summary": {"type": "string"},
+            "key_points": {"type": "array", "items": {"type": "string"}}, "mentions": {"type": "array", "items": {"type": "string"}},
+            "tags": {"type": "array", "items": {"type": "string"}}, "useful_for": {"type": "array", "items": {"type": "string"}},
+            "verdict": {"type": "string"}, "caption": {"type": "string"}, "transcript": {"type": "string"}, "thumbnail": {"type": "string"},
+            "note": {"type": "string"}, "url": {"type": "string"},
+            "status": {"type": "string", "enum": ["new", "reading", "ready", "failed"]}, "error": {"type": "string"}},
+          "required": ["id"]}},
+        {"name": "mind_attach", "description": "Attach a resource a Starling Mind card points to: the skill file, prompt, repo or link the post offers (kind: file, prompt, skill, link, repo, note). Give text (a prompt or skill), url (a link or repo), or file (an absolute path on this laptop: it's copied into Mind).",
+         "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "string"}, "kind": {"type": "string", "enum": ["file", "prompt", "skill", "link", "repo", "note"]},
+            "title": {"type": "string"}, "text": {"type": "string"}, "url": {"type": "string"}, "file": {"type": "string"}},
+          "required": ["id", "kind"]}},
         {"name": "message_status", "description": "Check a message you sent: delivered, queued, error; for received ones, file download status.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}
     ])
@@ -402,6 +427,7 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
         "describe_self" => pretty(&c.call("describe_self", args).await?),
         "set_activity" => pretty(&c.call("set_activity", args).await?),
         "message_status" => pretty(&c.call("message", args).await?),
+        "mind_search" | "mind_get" | "mind_add" | "mind_update" | "mind_attach" => pretty(&c.call(name, args).await?),
         "inbox" => render_msgs(&c.call("inbox", args).await?, "No unread messages."),
         "wait_for_message" => render_msgs(&c.call("wait", args).await?, "No message arrived before the timeout."),
         other => bail!("unknown tool {other}"),

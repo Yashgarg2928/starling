@@ -1,3 +1,4 @@
+#![recursion_limit = "512"]
 //! Starling: a private peer-to-peer mesh for AI agents.
 
 mod api;
@@ -5,6 +6,7 @@ mod claude;
 mod console;
 mod daemon;
 mod mcp;
+mod mind;
 mod paths;
 mod proto;
 mod relay;

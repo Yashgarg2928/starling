@@ -203,6 +203,10 @@ pub enum Frame {
     ShareKeys { keys: Vec<ShareKey> },
     /// Renamed agents: an old address and the one it is now. Every laptop keeps them all.
     Aliases { list: Vec<Alias> },
+    /// Starling Mind: which cards this laptop has (id, last change), every 20 s.
+    MindIndex { list: Vec<(String, i64)> },
+    /// Starling Mind cards that changed, or that a peer is missing. The newest change wins.
+    Mind { items: Vec<crate::mind::Item> },
 }
 
 /// A key a human's device (an Apple Shortcut, say) uses to send messages from other apps'

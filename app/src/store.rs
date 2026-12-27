@@ -122,6 +122,11 @@ impl Store {
                 tofu INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS aliases (
                 old TEXT PRIMARY KEY, new TEXT NOT NULL, updated_at INTEGER NOT NULL, removed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS mind (
+                id TEXT PRIMARY KEY, url TEXT NOT NULL DEFAULT '', item TEXT NOT NULL, created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS mind_url ON mind(url);
+            CREATE VIRTUAL TABLE IF NOT EXISTS mind_fts USING fts5(id UNINDEXED, title, summary, tags, body, tokenize='porter unicode61');
             CREATE TABLE IF NOT EXISTS share_keys (
                 hash TEXT PRIMARY KEY, human TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
@@ -144,7 +149,7 @@ impl Store {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
-    fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().expect("store mutex poisoned")
     }
 

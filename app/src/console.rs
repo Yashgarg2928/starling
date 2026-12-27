@@ -77,6 +77,8 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/share", post(share).layer(DefaultBodyLimit::max(SHARE_MAX_BYTES + (1 << 20))))
         .route("/api/share/agents", get(share_agents))
         .route("/api/share-keys", post(share_keys))
+        .route("/api/mind", get(mind_get).post(mind_post))
+        .route("/api/mind/file", get(mind_file))
         // Without the service worker (not installed yet) a share lands here: just open the app.
         .route("/share-target", post(|| async { (StatusCode::SEE_OTHER, [(header::LOCATION, "./")]) }))
         .route("/share.shortcut", get(|| async {
@@ -995,6 +997,8 @@ async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Reques
         }
     }
     let note: String = note.trim().chars().take(4000).collect();
+    let links: Vec<String> = texts.iter().flat_map(|t| crate::mind::links_in(t)).take(5).collect();
+    let mind_note = note.clone();
     let title = title.trim();
     let mut parts: Vec<String> = Vec::new();
     if !note.is_empty() {
@@ -1024,6 +1028,27 @@ async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Reques
             return Err(e);
         }
     };
+    // Starling Mind: each shared link becomes a card (or finds the card it already has).
+    let mut cards: Vec<(String, bool, String)> = Vec::new();
+    for u in &links {
+        match crate::mind::add(&d, &key.human, &json!({"url": u, "note": mind_note})).await {
+            Ok((it, created)) => cards.push((it.id, created, it.status)),
+            Err(e) => warn!("mind: couldn't save a shared link: {e:#}"),
+        }
+    }
+    if !cards.is_empty() && body.len() < crate::proto::MAX_BODY - 2048 {
+        let ids: Vec<&str> = cards.iter().map(|c| c.0.as_str()).collect();
+        let fresh = cards.iter().any(|c| c.1 || c.2 == "new" || c.2 == "failed");
+        body.push_str(&format!(
+            "\n\n[Starling Mind card {}{}]",
+            ids.join(", "),
+            if fresh {
+                ": read the post and fill the card in with mind_update (title, summary, key_points, mentions, tags, useful_for, verdict, then status=ready); attach any resource it offers (skill file, prompt, repo, link) with mind_attach"
+            } else {
+                ": already saved and filled in, see mind_get"
+            }
+        ));
+    }
     let flags = crate::daemon::SendFlags { via: Some(format!("share key: {}", key.label)), ..Default::default() };
     let n = files.len();
     let m = match d.send_ex(&key.human, true, &target, &body, None, files, flags).await {
@@ -1033,6 +1058,11 @@ async fn share_in(d: Arc<Daemon>, headers: HeaderMap, req: axum::extract::Reques
             return Err(err(e));
         }
     };
+    for (id, created, _) in &cards {
+        if *created {
+            crate::mind::link_msg(&d, id, &m.env.id).await;
+        }
+    }
     let short = m.env.to.split('@').next().unwrap_or("").to_string();
     info!("share from {} ({}) to {} ({n} file(s))", key.human, key.label, m.env.to);
     Ok(Json(json!({"id": m.env.id, "to": m.env.to, "message": format!("Sent to {short}")})))
@@ -1083,4 +1113,85 @@ mod share_tests {
         assert_eq!(v[2].1, "https://www.instagram.com/reel/x/?igsh=1");
         assert_eq!(v[3].1, "%zz%4");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Starling Mind: the library screen
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct MindQ {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    useful_for: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+/// Search (or list newest first), plus the filters in use.
+async fn mind_get(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<MindQ>) -> ApiResult {
+    check(&d, &method, &headers)?;
+    let p = json!({"query": q.q, "useful_for": q.useful_for, "source": q.source, "tag": q.tag, "status": q.status, "limit": q.limit.unwrap_or(200)});
+    let mut r = crate::mind::search(&d, &p).map_err(err)?;
+    r["facets"] = crate::mind::facets(&d).map_err(err)?;
+    Ok(Json(r))
+}
+
+/// One card in full, or a change: {method: mind_get|mind_add|mind_update|mind_attach|mind_rm, params}.
+async fn mind_post(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<AdminBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    if !["mind_get", "mind_add", "mind_update", "mind_attach", "mind_rm"].contains(&b.method.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
+    }
+    Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
+}
+
+#[derive(Deserialize)]
+struct MindFileQ {
+    id: String,
+    /// A resource's index, or "thumb" for the card's picture.
+    r: String,
+}
+
+/// A file attached to a card (or its thumbnail), when it is on this laptop.
+async fn mind_file(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<MindFileQ>) -> Result<Response, ApiErr> {
+    check(&d, &method, &headers)?;
+    let nf = |m: &str| (StatusCode::NOT_FOUND, m.to_string());
+    let it = d.store.mind_get(&q.id).map_err(err)?.filter(|i| !i.deleted).ok_or_else(|| nf("no such card"))?;
+    let path = if q.r == "thumb" {
+        it.thumbnail.clone()
+    } else {
+        let i: usize = q.r.parse().map_err(|_| nf("no such file"))?;
+        let r = it.resources.get(i).ok_or_else(|| nf("no such file"))?;
+        if !r.device.is_empty() && r.device != d.name {
+            return Err(nf(&format!("this file is on {}", r.device)));
+        }
+        r.file.clone()
+    };
+    // Only files Mind keeps (its folder, or the inbox and uploads a share came through).
+    let p = std::path::Path::new(&path).canonicalize().map_err(|_| nf("file not on this laptop"))?;
+    let root = d.paths.root.canonicalize().unwrap_or(d.paths.root.clone());
+    if !["mind", "inbox", "uploads"].iter().any(|s| p.starts_with(root.join(s))) {
+        return Err(nf("file not on this laptop"));
+    }
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+    let bytes = tokio::fs::read(&p).await.map_err(|e| err(e.into()))?;
+    let safe = name.replace(['"', '\\', '\r', '\n'], "");
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime(&name).to_string()),
+            (header::CONTENT_DISPOSITION, format!("inline; filename=\"{safe}\"")),
+            (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
 }

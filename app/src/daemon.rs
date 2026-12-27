@@ -337,6 +337,9 @@ impl Daemon {
         self.push_sign_keys().await;
         self.push_share_keys().await;
         self.push_aliases().await;
+        if let Ok(list) = self.store.mind_index() {
+            self.broadcast(Frame::MindIndex { list }).await;
+        }
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
         }
@@ -605,6 +608,11 @@ impl Daemon {
             bail!("bad address {a:?}: use agent@device");
         }
         Ok(format!("{}@{d}", n.to_lowercase()))
+    }
+
+    /// Starling Mind cards that just changed here.
+    pub async fn push_mind(&self, items: Vec<crate::mind::Item>) {
+        self.broadcast(Frame::Mind { items }).await;
     }
 
     /// Send every share key (hashes) to the other laptops.
@@ -1946,6 +1954,27 @@ impl Daemon {
                 }
                 if changed {
                     self.new_msg.notify_waiters();
+                }
+            }
+            Frame::MindIndex { list } => {
+                // Send this peer the cards it's missing or has older copies of.
+                let batches = crate::mind::newer_than(&self.store, &list);
+                if !batches.is_empty() {
+                    let d = self.clone();
+                    let peer = from.id.clone();
+                    tokio::spawn(async move {
+                        for items in batches {
+                            let Ok(json) = serde_json::to_string(&Frame::Mind { items }) else { continue };
+                            if d.send_frame(&peer, &json).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+            Frame::Mind { items } => {
+                for it in items.iter().take(500) {
+                    self.store.mind_put(it).ok();
                 }
             }
             Frame::ShareKeys { keys } => {
