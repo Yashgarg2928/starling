@@ -2,6 +2,7 @@
 //! Starling: a private peer-to-peer mesh for AI agents.
 
 mod api;
+mod asks;
 mod claude;
 mod console;
 mod daemon;

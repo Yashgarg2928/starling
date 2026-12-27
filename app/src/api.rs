@@ -288,6 +288,122 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let m = d.send_ex(&who, is_human, &to, &text, s(p, "reply_to"), files, crate::daemon::SendFlags { needs_you, forward, ..Default::default() }).await?;
             json!({"id": m.env.id, "to": m.env.to, "status": status_of(&m)})
         }
+        // ---------- Asks: typed cards in a person's "Needs you" list (asks.rs) ----------
+        "ask" => {
+            if is_human {
+                bail!("only agents ask; a person answers with answer");
+            }
+            let to = s(p, "to").ok_or_else(|| anyhow!("missing 'to' (a person's name, e.g. yash)"))?;
+            let files: Vec<PathBuf> = p
+                .get("files")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let mut q = p.clone();
+            if let Some(o) = q.as_object_mut() {
+                // Friendlier names for some fields.
+                if let Some(v) = o.remove("id") {
+                    o.insert("ref_id".into(), v);
+                }
+                if let Some(v) = o.get("deadline").and_then(|v| v.as_str()).map(String::from) {
+                    o.insert("deadline".into(), json!(crate::asks::parse_deadline(&v, crate::proto::now_ms())?));
+                }
+                for k in ["steps", "related", "acts"] {
+                    if let Some(v) = o.get(k).and_then(|v| v.as_str()).map(String::from) {
+                        o.insert(k.into(), json!(v.split(['\n', ',']).map(|x| x.trim()).filter(|x| !x.is_empty()).collect::<Vec<_>>()));
+                    }
+                }
+                if let Some(opts) = o.get_mut("options").and_then(|v| v.as_array_mut()) {
+                    for op in opts.iter_mut() {
+                        if let Some(t) = op.as_str().map(String::from) {
+                            *op = json!({"label": t});
+                        }
+                    }
+                }
+            }
+            let ask: crate::asks::Ask = serde_json::from_value(q).map_err(|e| anyhow!("bad ask: {e}"))?;
+            let mut ask = ask;
+            for a in ask.acts.iter_mut() {
+                if !a.contains('@') {
+                    *a = format!("{a}@{}", d.name);
+                }
+            }
+            let body = crate::asks::Ask { ..ask.clone() };
+            let text = body.validate(&files.iter().filter_map(|f| f.file_name().map(|n| n.to_string_lossy().to_string())).collect::<Vec<_>>())?.body();
+            let m = d
+                .send_ex(&who, false, &to, &text, s(p, "reply_to"), files, crate::daemon::SendFlags { ask: Some(ask), ..Default::default() })
+                .await?;
+            let a = m.env.ask.as_deref().cloned().unwrap_or_default();
+            json!({"id": m.env.id, "ask_id": if a.ref_id.is_empty() { m.env.id.clone() } else { a.ref_id }, "to": m.env.to, "status": status_of(&m),
+                   "note": "It is a card in their Needs you list. Their answer comes back as a message replying to this id, ending with a [starling-decision] block; a question about it comes as a message you answer by replying to that question."})
+        }
+        "asks" => {
+            let open_only = p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let from = match s(p, "from").filter(|x| !x.is_empty()) {
+                Some(f) if f == "me" => Some(my_addr.clone()),
+                Some(f) if !f.contains('@') => Some(format!("{f}@{}", d.name)),
+                f => f,
+            };
+            let human = s(p, "to").filter(|x| !x.is_empty());
+            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(30).clamp(1, 500) as usize;
+            let query = s(p, "query").unwrap_or_default().to_lowercase();
+            let id = s(p, "id").filter(|x| !x.is_empty());
+            let mut list = d.store.asks(open_only, from.as_deref(), human.as_deref(), 5000)?;
+            if let Some(id) = &id {
+                list.retain(|m| m.env.id == *id || m.env.ask.as_ref().is_some_and(|a| a.ref_id.eq_ignore_ascii_case(id)));
+            }
+            if !query.is_empty() {
+                list.retain(|m| m.env.body.to_lowercase().contains(&query));
+            }
+            list.truncate(limit);
+            let since = list.iter().map(|m| m.env.created_at).min().unwrap_or(0);
+            let threads = d.store.ask_threads(since)?;
+            let out: Vec<Value> = list
+                .iter()
+                .map(|m| {
+                    let ans: Vec<&crate::store::StoredMsg> = threads.iter().filter(|t| t.env.answer.as_ref().is_some_and(|a| a.ask == m.env.id)).collect();
+                    crate::asks::summary(m, &ans)
+                })
+                .collect();
+            json!({"count": out.len(), "asks": out})
+        }
+        "answer" => {
+            if !is_human {
+                bail!("only a person answers an ask");
+            }
+            let id = s(p, "ask").ok_or_else(|| anyhow!("which ask? (its message id)"))?;
+            let m = d.store.get_msg(&id)?.ok_or_else(|| anyhow!("no message {id}"))?;
+            let ask = m.env.ask.as_deref().cloned().ok_or_else(|| anyhow!("message {id} isn't an ask"))?;
+            let a = crate::asks::Answer {
+                ask: id.clone(),
+                kind: s(p, "kind").unwrap_or_else(|| "answer".into()),
+                choice: s(p, "choice").unwrap_or_default(),
+                verdict: s(p, "verdict").unwrap_or_default(),
+                text: s(p, "text").unwrap_or_default(),
+            };
+            if a.kind == "context" && a.text.trim().is_empty() {
+                bail!("type your question");
+            }
+            if a.kind == "answer" && a.choice.is_empty() && a.verdict.is_empty() && a.text.trim().is_empty() {
+                bail!("nothing to answer with");
+            }
+            if !a.choice.is_empty() && ask.option(&a.choice).is_none() {
+                bail!("no option {:?}", a.choice);
+            }
+            let text = crate::asks::answer_body(&ask, &id, &a, &who, crate::proto::now_ms());
+            let flags = || crate::daemon::SendFlags { answer: Some(a.clone()), ..Default::default() };
+            let sent = d.send_ex(&who, true, &m.env.from, &text, Some(id.clone()), vec![], flags()).await?;
+            // The agents that act on it get the person's own answer too.
+            if a.kind != "context" {
+                for to in ask.acts.iter().filter(|x| **x != m.env.from) {
+                    if let Err(e) = d.send_ex(&who, true, to, &text, None, vec![], flags()).await {
+                        tracing::warn!("answer copy to {to}: {e:#}");
+                    }
+                }
+            }
+            d.human_read(&[id]).await.ok();
+            json!({"id": sent.env.id, "status": status_of(&sent)})
+        }
         "history" | "search_history" | "read_message" => central_history(d, caller, &my_addr, method, p)?,
         // ---------- Starling Mind: the library of saved reels, posts, links and files ----------
         "mind_search" | "mind_get" | "mind_add" | "mind_update" | "mind_attach" | "mind_rm" | "mind_facets" => {

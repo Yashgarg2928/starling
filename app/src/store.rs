@@ -791,7 +791,7 @@ impl Store {
     pub fn open_asks(&self, agent: &str, human: &str) -> Result<Vec<String>> {
         let c = self.c();
         let mut st = c.prepare(
-            "SELECT id, to_addr FROM messages WHERE from_addr=?1 AND resolved=0 AND env LIKE '%\"needs_you\":true%'",
+            "SELECT id, to_addr FROM messages WHERE from_addr=?1 AND resolved=0 AND env LIKE '%\"needs_you\":true%' AND env NOT LIKE '%\"ask\":{%'",
         )?;
         let rows = st.query_map([agent], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut v = Vec::new();
@@ -803,6 +803,32 @@ impl Store {
             }
         }
         Ok(v)
+    }
+    /// Typed asks (newest first), optionally only open ones, only from one agent, or only to
+    /// one person (by name, on any laptop).
+    pub fn asks(&self, open_only: bool, from: Option<&str>, human: Option<&str>, limit: usize) -> Result<Vec<StoredMsg>> {
+        let mut v = self.query_msgs(
+            &format!("WHERE env LIKE '%\"ask\":{{%' {} ORDER BY created_at DESC", if open_only { "AND resolved=0" } else { "" }),
+            params![],
+            5000,
+        )?;
+        v.retain(|m| m.env.ask.is_some() && from.is_none_or(|f| m.env.from == f) && human.is_none_or(|h| split_addr(&m.env.to).0 == h));
+        v.truncate(limit);
+        Ok(v)
+    }
+    /// Answers and questions sent from asks' cards, and the agents' replies to those questions.
+    pub fn ask_threads(&self, since: i64) -> Result<Vec<StoredMsg>> {
+        let answers = self.query_msgs("WHERE env LIKE '%\"answer\":{%' AND created_at>=?1 ORDER BY created_at", params![since], 5000)?;
+        let qs: Vec<String> = answers.iter().filter(|m| m.env.answer.as_ref().is_some_and(|a| a.kind == "context")).map(|m| m.env.id.clone()).collect();
+        let mut out = answers;
+        for q in qs {
+            out.extend(self.query_msgs("WHERE env LIKE ?1 ORDER BY created_at", params![format!("%\"reply_to\":\"{q}\"%")], 50)?);
+        }
+        Ok(out)
+    }
+    /// Unanswered "Needs you" messages to people (for the console's first load).
+    pub fn open_needs(&self, limit: usize) -> Result<Vec<StoredMsg>> {
+        self.query_msgs("WHERE resolved=0 AND env LIKE '%\"needs_you\":true%' ORDER BY created_at DESC", params![], limit)
     }
     /// Messages created or changed at or after `since` (unix ms), oldest change first.
     pub fn changed_since(&self, since: i64, limit: usize) -> Result<Vec<StoredMsg>> {
@@ -987,7 +1013,7 @@ mod tests {
     fn env(id: &str, from: &str, to: &str, body: &str, reply_to: Option<&str>, at: i64) -> Envelope {
         Envelope {
             v: 1, id: id.into(), from: from.into(), to: to.into(), body: body.into(), attachments: vec![],
-            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false, sig: None, fwd: None, via: None,
+            reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false, sig: None, fwd: None, via: None, ask: None, answer: None,
         }
     }
 

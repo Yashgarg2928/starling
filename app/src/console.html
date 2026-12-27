@@ -101,6 +101,43 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .card .tag{color:var(--dim);font-size:12.5px}
 .card .body{margin-top:6px}
 .card .quote{margin-top:8px;padding-left:10px;border-left:2px solid var(--line);color:var(--dim)}
+.nsec{margin:18px 16px 2px;font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);display:flex;gap:8px}
+.nsec span{color:var(--faint);font-weight:600}
+.card .kind{font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--s3);color:var(--dim)}
+.card .k-approve,.card .k-confirm{color:var(--amber);background:rgba(245,176,65,.13)}
+.card .k-review,.card .k-pick{color:var(--blue);background:rgba(90,167,255,.13)}
+.atitle{margin-top:8px;font-size:16px;font-weight:650;line-height:1.35}
+.arow{margin-top:6px;font-size:14px;line-height:1.45;color:var(--text);display:flex;gap:10px}
+.arow>span:last-child,.arow{min-width:0}
+.arow .k{flex:0 0 88px;color:var(--faint);font-size:12.5px;padding-top:1px}
+.aq .k{display:block;color:var(--faint);font-size:12.5px}
+.aopts{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.aopt{padding:10px 12px;border-radius:12px;background:var(--s2)}
+.aopt .ol{display:flex;align-items:center;gap:10px;font-size:14.5px}
+.aopt .ol b{color:var(--dim);min-width:16px}
+.aopt .ol span{flex:1;min-width:0}
+.aopt .on{margin-top:4px;color:var(--dim);font-size:13px}
+.aopt .media{margin-top:8px}
+.pick{padding:7px 12px;border-radius:9px;background:var(--s3);font-weight:650;font-size:13.5px;flex:0 0 auto}
+.pick:hover{background:var(--blue);color:#06101f}
+.asteps{margin:8px 0 0 20px;font-size:14px;line-height:1.5}
+.adue{margin-top:8px;font-size:13px;color:var(--dim)}
+.adue.soon{color:var(--amber)}
+.ctxb{margin:6px 0 0 -8px}
+.aforms .acts{flex-wrap:wrap}
+.aforms .acts button{white-space:nowrap}
+.actx{margin-top:4px;padding:8px 10px;border-radius:10px;background:var(--s2)}
+.aq{margin-top:10px;padding:8px 10px;border-left:2px solid var(--line);font-size:14px}
+.aq .qa{margin-top:4px;color:var(--text)}
+.aq .qa.wait{color:var(--faint)}
+.aforms{margin-top:12px}
+.anote,.askq textarea{width:100%;padding:9px 11px;border-radius:11px;background:var(--s2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:14px;resize:none;outline:none}
+.aacts{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.aacts:empty{display:none}
+.abtn{padding:9px 16px;border-radius:10px;border:1px solid var(--line);font-weight:650;font-size:14px}
+.abtn.pri{background:var(--text);color:var(--bg);border-color:var(--text)}
+.askq{display:flex;gap:8px;margin-top:8px;align-items:flex-end}
+.askq.hidden{display:none}
 .reply{display:flex;gap:8px;margin-top:12px;align-items:flex-end}
 .reply textarea{flex:1;min-height:42px;max-height:140px;padding:10px 12px;border-radius:11px;background:var(--s2);border:1px solid transparent;outline:none;resize:none}
 .reply textarea:focus{border-color:var(--s3)}
@@ -726,7 +763,7 @@ let mounted = null;
 // ============ render ============
 function render(){
   if (!S) return;
-  const n = needs().length, u = mine().length, me = meName();
+  const n = needs().filter(m=>m.ask?.kind!=='report').length, u = mine().length, me = meName();
   setBadge(n + u);
   $('meBtn').innerHTML = avatar(me) + esc(title(me));
   renderNudge();
@@ -951,37 +988,133 @@ function autosize(t){ t.style.height='auto'; t.style.height=Math.min(t.scrollHei
 const MOUNT = {}, UPDATE = {};
 
 // ---------- Needs you ----------
-// Only what an agent asked of you (a question, a decision, something to do). Everything else
-// is just a chat message with an unread badge.
-MOUNT.needs = v => { v.innerHTML = `<div class="vh"><h1>Needs you</h1></div><div id="ibNudge"></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you. Agents put questions and requests for you here.</div><div class="others" id="ibOthers"></div>`; };
+// What agents need from you, as cards grouped by what you have to do: decide, review, do,
+// answer, or stop something before it goes ahead. A card built with the agent's `ask` tool
+// carries its context, files, options, recommendation and default, and is answered in the
+// card. "Ask about this" sends the agent a question; its reply shows in the card. Plain
+// needs_you messages (older agents) and questions handed over by the other founder are
+// under Messages.
+const NEED_SECTIONS = [
+  ['decide', 'Decide', a => a && (a.kind==='approve' || a.kind==='pick')],
+  ['review', 'Review', a => a && a.kind==='review'],
+  ['do', 'To do', a => a && a.kind==='do'],
+  ['info', 'Questions', a => a && a.kind==='info'],
+  ['confirm', 'Going ahead unless you stop it', a => a && a.kind==='confirm'],
+  ['msg', 'Messages', a => !a],
+  ['report', 'For your information', a => a && a.kind==='report'],
+];
+const KIND_WORD = {approve:'Approve', pick:'Pick one', review:'Review', do:'To do', info:'Question', confirm:'Going ahead', report:'FYI'};
+MOUNT.needs = v => { v.innerHTML = `<div class="vh"><h1>Needs you</h1></div><div id="ibNudge"></div><div id="ibList"></div><div id="ibEmpty" class="empty hidden">Nothing needs you. Agents put questions and requests for you here.</div><div class="others" id="ibOthers"></div><div class="others" id="ibDone"></div>`; };
 // A hand-off from the other founder points (reply_to) at the agent's original question.
 function origin(m){ if(!isHuman(m.from) || !m.reply_to) return null; const o=M.get(m.reply_to); return o && !isHuman(o.from) ? o : null; }
+const whenText = ms => new Date(ms).toLocaleString([], {weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+function dueText(ms){ const s=(ms-Date.now())/1000; if (s<=0) return 'now'; if (s<3600) return `in ${Math.ceil(s/60)} min`; if (s<86400) return `in ${Math.round(s/3600)} h`; return whenText(ms); }
+// Questions asked from a card and the agent's replies to them, oldest first.
+function askThread(m){
+  const out = [];
+  for (const q of msgs()){ if (q.answer && q.answer.ask===m.id && q.answer.kind==='context'){
+    out.push({q, replies: msgs().filter(r=>r.reply_to===q.id && !isHuman(r.from))}); } }
+  return out;
+}
+function optFile(m, o){ const i=(m.attachments||[]).findIndex(a=>a.name===o.file); return i<0 ? '' : filesHtml({...m, attachments:[m.attachments[i]]}).replace(/idx=0/g, 'idx='+i); }
+function askCardHtml(m){
+  const a = m.ask, open = ui.ctxOpen?.has(m.id);
+  const ref = a.ref_id ? `<span class="tag">${esc(a.ref_id)}</span>` : '';
+  const optFiles = new Set((a.options||[]).map(o=>o.file).filter(Boolean));
+  const rest = (m.attachments||[]).map((x,i)=>[x,i]).filter(([x])=>!optFiles.has(x.name));
+  const files = rest.length ? filesHtml({...m, attachments: rest.map(([x])=>x)}).replace(/idx=(\d+)/g, (_,k)=>'idx='+rest[+k][1]) : '';
+  const rec = a.recommend ? `<div class="arow"><span class="k">Recommended</span><span>${esc(a.recommend)}</span></div>` : '';
+  const opts = (a.options||[]).length ? `<div class="aopts">${a.options.map(o=>`<div class="aopt">
+      <div class="ol"><b>${esc(o.id)}</b><span>${esc(o.label)}</span>${a.kind==='pick'?`<button class="pick" data-act="ans" data-id="${esc(m.id)}" data-choice="${esc(o.id)}">Pick ${esc(o.id)}</button>`:''}</div>
+      ${o.note?`<div class="on">${esc(o.note)}</div>`:''}${o.file?optFile(m,o):''}</div>`).join('')}</div>` : '';
+  const steps = (a.steps||[]).length ? `<ol class="asteps">${a.steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>` : '';
+  const due = a.deadline ? `<div class="adue${a.deadline-Date.now()<3600e3?' soon':''}">If you don't answer by ${esc(whenText(a.deadline))} (${esc(dueText(a.deadline))}): ${esc(a.default)}</div>` : '';
+  const ctxBits = [['Background', a.context], ['Tried', a.tried], ['Cost', a.cost], ['Related', (a.related||[]).join(', ')], ['Acts on it', (a.acts||[]).map(local).join(', ')], ['Area', a.area]].filter(([,v])=>v);
+  const ctx = ctxBits.length ? `<button class="link ctxb" data-act="ctx" data-id="${esc(m.id)}">${open?'Hide context':'Context'}</button>${open?`<div class="actx">${ctxBits.map(([k,v])=>`<div class="arow"><span class="k">${k}</span><span class="txt">${esc(v)}</span></div>`).join('')}</div>`:''}` : '';
+  const th = askThread(m).map(({q, replies})=>`<div class="aq"><div class="qq"><span class="k">You asked</span>${esc(q.answer.text)}</div>${replies.length ? replies.map(r=>`<div class="qa txt">${esc(r.body)}</div>${filesHtml(r)}`).join('') : `<div class="qa wait">Waiting for ${esc(local(m.from))}'s answer</div>`}</div>`).join('');
+  return `<div class="top"><span class="kind k-${esc(a.kind)}">${esc(KIND_WORD[a.kind]||'Ask')}</span><button class="who" data-act="open" data-a="${esc(m.from)}">${esc(local(m.from))}</button>${ref}<span class="meta">${ago(m.created_at)}</span></div>
+    <div class="atitle">${esc(a.title)}</div>
+    ${a.why?`<div class="arow"><span class="k">For</span><span>${esc(a.why)}</span></div>`:''}
+    ${files}${opts}${steps}${rec}${due}${ctx}${th}`;
+}
+function askActsHtml(m){
+  const a = m.ask, id = esc(m.id);
+  const b = (v, label, cls='') => `<button class="abtn ${cls}" data-act="ans" data-id="${id}" data-verdict="${v}">${label}</button>`;
+  let row = '', ph = 'Add a note (optional)';
+  if (a.kind==='review'){ row = b('yes','Looks good','pri') + b('change','Change it') + b('no','No'); ph = 'What to change'; }
+  else if (a.kind==='approve'){ row = b('yes','Approve','pri') + b('no',"Don't"); }
+  else if (a.kind==='confirm'){ row = b('yes','Go ahead','pri') + b('no','Stop'); ph = 'Anything to change (optional)'; }
+  else if (a.kind==='do'){ row = b('done','Done','pri'); ph = 'Anything they should know (optional)'; }
+  else if (a.kind==='info'){ row = b('','Send answer','pri'); ph = 'Your answer'; }
+  else if (a.kind==='report'){ row = `<button class="abtn" data-act="ans" data-id="${id}" data-kind="done">Got it</button>`; }
+  else if (a.kind==='pick'){ ph = 'Add a note with your pick (optional)'; }
+  const note = a.kind==='report' ? '' : `<textarea class="anote" rows="1" placeholder="${ph}"></textarea>`;
+  const others = (S.humans||[]).filter(h=>h!=='me' && h!==meName());
+  return `${note}<div class="aacts">${row}</div>
+    <div class="acts"><button class="link" data-act="askq" data-id="${id}">Ask about this</button>${a.kind!=='report'?`<button class="link" data-act="ans" data-id="${id}" data-kind="done">Close without answering</button>`:''}${others.map(h=>`<button class="link" data-act="handoff" data-id="${id}" data-h="${esc(h)}">Hand to ${esc(title(h))}</button>`).join('')}</div>
+    <div class="askq hidden"><textarea rows="1" placeholder="What do you want to know about this?"></textarea><button class="send" data-act="askqsend" data-id="${id}" aria-label="Ask">${IC.send}</button></div>`;
+}
+function plainCardHtml(m){
+  const o = origin(m), src = o || m;
+  const who = isHuman(m.from) ? title(local(m.from)) : local(m.from);
+  const to = local(m.to)==='me' && meName()!=='me' ? '<span class="tag">to anyone</span>' : '';
+  return `<div class="top"><button class="who" data-act="open" data-a="${esc(src.from)}">${esc(who)}</button>${o?`<span class="tag">handed you a question from ${esc(local(o.from))}</span>`:to}<span class="meta">${ago(m.created_at)}</span></div>
+    ${m.body?`<div class="body txt">${esc(m.body)}</div>`:''}${filesHtml(m)}
+    ${o?`<div class="quote txt">${esc(o.body)}</div>${filesHtml(o)}`:''}`;
+}
+function plainActs(el, m){
+  const r=document.createElement('div');
+  const others = (S.humans||[]).filter(h=>h!=='me' && h!==meName());
+  r.innerHTML = `<div class="reply"><textarea rows="1" placeholder="Reply to ${esc(local((origin(m)||m).from))}"></textarea><button class="send" data-act="qreply" data-id="${esc(m.id)}" aria-label="Send">${IC.send}</button></div>
+    <div class="acts"><button class="link" data-act="done" data-id="${esc(m.id)}">Done</button>${others.map(h=>`<button class="link" data-act="handoff" data-id="${esc(m.id)}" data-h="${esc(h)}">Hand to ${esc(title(h))}</button>`).join('')}</div>`;
+  const ta = r.querySelector('textarea'); ta.value = ui.drafts['q'+m.id]||'';
+  ta.addEventListener('input', ()=>{ ui.drafts['q'+m.id]=ta.value; autosize(ta); });
+  el.appendChild(r);
+}
+function askActs(el, m){
+  const r=document.createElement('div'); r.className='aforms'; r.innerHTML = askActsHtml(m);
+  for (const ta of r.querySelectorAll('textarea')){
+    const key = (ta.classList.contains('anote')?'n':'c')+m.id; ta.value = ui.drafts[key]||'';
+    ta.addEventListener('input', ()=>{ ui.drafts[key]=ta.value; autosize(ta); });
+  }
+  el.appendChild(r);
+}
+// Answers you gave from cards, newest first (the last 3 days).
+function answeredRecently(){
+  const since = Date.now() - 3*86400e3;
+  return msgs().filter(m => m.answer && m.answer.kind!=='context' && isMe(m.from) && m.created_at>since && M.get(m.answer.ask)?.ask)
+    .filter((m,i,l)=>l.findIndex(x=>x.answer.ask===m.answer.ask)===i).slice().reverse();
+}
 UPDATE.needs = v => {
+  ui.ctxOpen ||= new Set();
   const list = needs().slice().reverse();
   $('ibEmpty').classList.toggle('hidden', list.length>0);
-  sync($('ibList'), list.map(m=>Object.assign(m,{_cls:'card'})), m=>m.id, m=>{
-    const o = origin(m), src = o || m;
-    const who = isHuman(m.from) ? title(local(m.from)) : local(m.from);
-    const to = local(m.to)==='me' && meName()!=='me' ? '<span class="tag">to anyone</span>' : '';
-    return `<div class="top"><button class="who" data-act="open" data-a="${esc(src.from)}">${esc(who)}</button>${o?`<span class="tag">handed you a question from ${esc(local(o.from))}</span>`:to}<span class="meta">${ago(m.created_at)}</span></div>
-      ${m.body?`<div class="body txt">${esc(m.body)}</div>`:''}${filesHtml(m)}
-      ${o?`<div class="quote txt">${esc(o.body)}</div>${filesHtml(o)}`:''}`;
-  }, (el, m)=>{
-    const r=document.createElement('div');
-    const others = (S.humans||[]).filter(h=>h!=='me' && h!==meName());
-    r.innerHTML = `<div class="reply"><textarea rows="1" placeholder="Reply to ${esc(local((origin(m)||m).from))}"></textarea><button class="send" data-act="qreply" data-id="${esc(m.id)}" aria-label="Send">${IC.send}</button></div>
-      <div class="acts"><button class="link" data-act="done" data-id="${esc(m.id)}">Done</button>${others.map(h=>`<button class="link" data-act="handoff" data-id="${esc(m.id)}" data-h="${esc(h)}">Hand to ${esc(title(h))}</button>`).join('')}</div>`;
-    const ta = r.querySelector('textarea'); ta.value = ui.drafts['q'+m.id]||'';
-    ta.addEventListener('input', ()=>{ ui.drafts['q'+m.id]=ta.value; autosize(ta); });
-    el.appendChild(r);
-  });
+  const items = [];
+  for (const [key, label, test] of NEED_SECTIONS){
+    const l = list.filter(m=>test(m.ask));
+    if (!l.length) continue;
+    items.push({k:'s:'+key, _cls:'nsec', h:`${esc(label)}<span>${l.length}</span>`});
+    for (const m of l) items.push({k:m.id, m, _cls:'card'+(m.ask?' askcard':'')});
+  }
+  sync($('ibList'), items, i=>i.k, i=>i.m ? (i.m.ask ? askCardHtml(i.m) : plainCardHtml(i.m)) : i.h,
+    (el, i)=>{ if (i.m) (i.m.ask ? askActs : plainActs)(el, i.m); });
   // What's waiting on the other founder(s)
   const ow = othersWaiting(), box = $('ibOthers');
   const by = {}; for (const m of ow) (by[local(m.to)] ||= []).push(m);
   const sig = ow.map(m=>m.id).join()+ui.othersOpen;
   if (box._sig !== sig){ box._sig = sig;
     box.innerHTML = Object.entries(by).map(([h, l])=>`<button data-act="others">${l.length} waiting for ${esc(title(h))} ${IC.chev}</button>` +
-      (ui.othersOpen ? l.slice().reverse().map(m=>`<div class="orow" data-act="open" data-a="${esc(m.from)}"><b>${esc(local(m.from))}</b><span class="t">${esc(m.body || (m.attachments||[]).map(a=>a.name).join(', '))}</span><span>${ago(m.created_at)}</span></div>`).join('') : '')).join('');
+      (ui.othersOpen ? l.slice().reverse().map(m=>`<div class="orow" data-act="open" data-a="${esc(m.from)}"><b>${esc(local(m.from))}</b><span class="t">${esc(m.ask?.title || m.body || (m.attachments||[]).map(a=>a.name).join(', '))}</span><span>${ago(m.created_at)}</span></div>`).join('') : '')).join('');
+  }
+  // Your recent answers: what you decided, in your words, and what the agent was told.
+  const done = answeredRecently(), db = $('ibDone');
+  const dsig = done.map(m=>m.id).join()+ui.doneOpen;
+  if (db._sig !== dsig){ db._sig = dsig;
+    db.innerHTML = done.length ? `<button data-act="doneopen">${done.length} answered recently ${IC.chev}</button>` + (ui.doneOpen ? done.map(m=>{
+      const q = M.get(m.answer.ask), a = q.ask, ans = m.answer;
+      const what = ans.kind==='default' ? 'Default applied' : ans.kind==='done' ? 'Closed' : (ans.choice ? 'Picked '+ans.choice : ({yes:'Yes', change:'Change', no:'No', done:'Done'}[ans.verdict] || 'Answered'));
+      return `<div class="orow" data-act="open" data-a="${esc(q.from)}"><b>${esc(what)}</b><span class="t">${esc(a.title)}${ans.text?` &middot; "${esc(ans.text)}"`:''}</span><span>${ago(m.created_at)}</span></div>`;
+    }).join('') : '') : '';
   }
 };
 
@@ -1785,6 +1918,23 @@ document.addEventListener('click', async e=>{
       catch(err){ toast(err.message); }
       break; }
     case 'others': ui.othersOpen = !ui.othersOpen; render(); break;
+    case 'doneopen': ui.doneOpen = !ui.doneOpen; render(); break;
+    case 'ctx': ui.ctxOpen.has(id) ? ui.ctxOpen.delete(id) : ui.ctxOpen.add(id); dirty = true; render(); break;
+    case 'askq': { const b = el.closest('[data-k]').querySelector('.askq'); b.classList.toggle('hidden'); if(!b.classList.contains('hidden')) b.querySelector('textarea').focus(); break; }
+    case 'askqsend': case 'ans': {
+      const m = M.get(id), card = el.closest('[data-k]'), q = act==='askqsend';
+      const ta = card.querySelector(q ? '.askq textarea' : '.anote'), text = (ta?.value||'').trim();
+      const kind = q ? 'context' : (el.dataset.kind || 'answer'), verdict = el.dataset.verdict || '', choice = el.dataset.choice || '';
+      if (q && !text) return ta.focus();
+      if (!q && kind==='answer' && (verdict==='change' || m.ask.kind==='info') && !text){ toast(verdict==='change' ? 'Say what to change' : 'Type your answer'); return ta.focus(); }
+      el.disabled = true;
+      try{ await api(BASE+'/api/answer', {ask:id, kind, verdict, choice, text});
+        delete ui.drafts[(q?'c':'n')+id]; if (ta) ta.value = '';
+        if (q){ card.querySelector('.askq').classList.add('hidden'); toast('Asked '+local(m.from)); }
+        else { m.resolved = true; m.read = true; toast(kind==='done' ? 'Closed' : 'Sent to '+local(m.from)); }
+        dirty = true; render(); refresh(); }
+      catch(err){ toast(err.message); } finally{ el.disabled=false; }
+      break; }
     case 'filter': ui.filter = el.dataset.f; render(); break;
     case 'tsend': sendThread(el.closest('.thread').dataset.addr); break;
     case 'tab': showTab(el.closest('.thread'), el.dataset.t); break;

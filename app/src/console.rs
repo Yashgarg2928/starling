@@ -66,6 +66,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/pause", post(pause))
         .route("/api/read", post(read))
         .route("/api/resolve", post(resolve))
+        .route("/api/answer", post(answer))
         .route("/api/work", get(work))
         .route("/api/sign", post(sign))
         .route("/api/central", post(central))
@@ -236,6 +237,9 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         for h in d.human_names() {
             v.extend(d.store.human_inbox(&h, true, 200).map_err(err)?);
         }
+        // Everything still waiting on a person, and the answers and questions from cards.
+        v.extend(d.store.open_needs(500).map_err(err)?);
+        v.extend(d.store.ask_threads(now_ms() - 14 * 86_400_000).map_err(err)?);
         v
     };
     let mut seen = std::collections::HashSet::new();
@@ -337,6 +341,18 @@ async fn work(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, 
 async fn resolve(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<ReadBody>) -> ApiResult {
     let caller = check(&d, &method, &headers)?;
     Ok(Json(dispatch(&d, &caller, "resolve", &json!({"ids": b.ids})).await.map_err(err)?))
+}
+
+/// An answer, or a question, from an ask's card in "Needs you".
+async fn answer(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<Value>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    let mut p = json!({});
+    for k in ["ask", "kind", "choice", "verdict", "text"] {
+        if let Some(v) = b.get(k).and_then(|v| v.as_str()) {
+            p[k] = json!(v);
+        }
+    }
+    Ok(Json(dispatch(&d, &caller, "answer", &p).await.map_err(err)?))
 }
 
 #[derive(Deserialize)]
@@ -727,6 +743,8 @@ async fn push_test(State(d): State<Arc<Daemon>>, method: Method, headers: Header
         sig: None,
         fwd: None,
         via: None,
+        ask: None,
+        answer: None,
     };
     let n = d.push_to_human(&me, &env, Some("Notifications work. You'll get one when an agent needs you.")).await.map_err(err)?;
     Ok(Json(json!({"sent": n})))

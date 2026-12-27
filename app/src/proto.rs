@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 14;
+pub const CONSOLE_REV: u32 = 15;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -77,6 +77,12 @@ pub struct Envelope {
     /// (shared from another app). Set by the sending daemon, never by the sender.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// An agent's ask for a person's "Needs you" list: a typed card (see asks.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Box<crate::asks::Ask>>,
+    /// A person's answer to an ask, or a question about it, from the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Box<crate::asks::Answer>>,
 }
 
 fn is_false(b: &bool) -> bool {
