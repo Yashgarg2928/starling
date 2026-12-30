@@ -297,7 +297,27 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .b{max-width:82%;margin:6px 0;display:flex;flex-direction:column}
 .b .lbl{font-size:12px;color:var(--dim);margin:0 4px 3px;font-weight:600}
 .b .bub{padding:9px 12px;border-radius:16px;background:var(--s2)}
-.b .tm{font-size:11px;color:var(--faint);margin:3px 6px 0}
+.b .tm{font-size:11px;color:var(--faint);margin:3px 6px 0;display:flex;align-items:center;gap:4px}
+.mw{display:flex;flex-direction:column;min-width:0;max-width:100%}
+.b.out .mw{align-items:flex-end}
+.b.in .mw{align-items:flex-start}
+.mw,.aa [data-m]{transition:transform .15s}
+.rbtn{width:30px;height:24px;margin:-4px 0;display:inline-grid;place-items:center;color:var(--faint);vertical-align:middle}
+.rbtn svg{width:14px;height:14px}
+.rbtn:hover{color:var(--text)}
+.b.out .rbtn{order:-1}
+@media (hover:hover){ .rbtn{opacity:0} .b:hover .rbtn,.aa:hover .rbtn,.rbtn:focus-visible{opacity:1} }
+.rq{display:block;width:100%;min-width:0;text-align:left;border-left:3px solid currentColor;padding:1px 0 1px 8px;font-size:13px;opacity:.75}
+.rq b{display:block;font-size:12px}
+.rq span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bub .rq{margin-bottom:6px}
+.rbar{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 6px 2px 14px;border-top:1px solid var(--line)}
+.rbar .rq{flex:1}
+.rbar button{width:40px;height:40px;display:grid;place-items:center;color:var(--dim);flex:0 0 auto}
+.rbar svg{width:18px;height:18px}
+.rbar:not(.hidden) ~ .composer{border-top:0}
+.flash{animation:flash 1.6s}
+@keyframes flash{0%,45%{background:var(--s3);border-radius:14px}100%{background:transparent}}
 .b.in{align-self:flex-start}
 .b.out{align-self:flex-end;align-items:flex-end}
 .b.out .bub{color:#0b0d12}
@@ -516,6 +536,7 @@ function devCookie(){ const d = BASE && localStorage.getItem(DEV_KEY);
 if (BASE) localStorage.setItem('starling_mesh', location.origin + BASE + '/');
 // ============ icons (inline SVG, no emoji) ============
 const IC = {
+  reply:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5"/><path d="M4 12h10a6 6 0 0 1 6 6v1"/></svg>',
   finger:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11v3.5c0 2-.6 3.9-1.7 5.5"/><path d="M8.6 9.2A3.5 3.5 0 0 1 15.5 11v2.5c0 1.6-.2 3.1-.7 4.6"/><path d="M5.6 7.4A7 7 0 0 1 19 11v2c0 .9 0 1.8-.2 2.7"/><path d="M5 11v2.5c0 1.3-.3 2.5-.8 3.6"/><path d="M8.5 13.8c0 1.8-.4 3.5-1.2 5"/></svg>',
   send:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -1182,6 +1203,7 @@ function mountThread(v, addr){
       <div class="tacts"><button data-act="pane-add" aria-label="Add a pane" title="Add a pane next to this one">${IC2.plus}</button><button data-act="pane-close" aria-label="Close" title="Close this pane">${IC2.x}</button></div></div>
     <div class="msgs thMsgs"></div>
     <div class="work thWork hidden"></div>
+    <div class="rbar thReply hidden"></div>
     <div class="pend thPend hidden"></div>
     <div class="composer"><button class="clip" data-act="attach" aria-label="Attach a file">${IC.clip}</button>
       <textarea class="thText" rows="1" placeholder="Message ${esc(local(addr))}"></textarea>
@@ -1191,7 +1213,7 @@ function mountThread(v, addr){
   const th = v.querySelector('.thread');
   const t = th.querySelector('.thText'); t.value = ui.drafts['t'+addr]||''; autosize(t);
   t.addEventListener('input', ()=>{ ui.drafts['t'+addr]=t.value; autosize(t); });
-  t.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey && wide()){ e.preventDefault(); sendThread(addr); } });
+  t.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey && wide()){ e.preventDefault(); sendThread(addr); } else if (e.key==='Escape' && ui.replyTo[addr]){ e.preventDefault(); setReply(addr, null); } });
   // Paste files straight from the clipboard (a screenshot, an image copied from a page, files
   // copied in Finder or Explorer), or drop them on the conversation. Plain text pastes as usual.
   t.addEventListener('paste', e=>{ const f = clipFiles(e.clipboardData); if (!f.length) return; e.preventDefault(); stageFiles(addr, f); });
@@ -1203,7 +1225,7 @@ function mountThread(v, addr){
   ui.seenFrom[addr] = unreadFrom(addr)[0]?.id || null;
   // Scrolled to the top: fetch the earlier part of this conversation from the laptop.
   mb.addEventListener('scroll', ()=>{ if (mb.scrollTop < 60 && !ui.noOlder[addr]) loadOlder(addr); }, {passive:true});
-  renderPend(addr);
+  renderPend(addr); renderReply(addr);
   // Nothing of this conversation in the recent traffic we loaded: fetch its latest page.
   if (!msgs().some(m=>m.from===addr || m.to===addr)) loadOlder(addr);
 }
@@ -1249,13 +1271,13 @@ async function sendSigned(addr, btn){
   }
   const text = t.value.trim(); if (!text) return toast('Write the message, then sign it');
   if ((ui.files[addr]||[]).length) return toast('Signed messages are text only: send files separately');
-  const q = needs().filter(m=>m.from===addr).pop();
+  const q = ui.replyTo[addr];
   btn.disabled = true;
   try{
-    const p = await signApi('sign_prepare', {to: addr, text, reply_to: q?.id || null, rp_id: location.hostname});
+    const p = await signApi('sign_prepare', {to: addr, text, reply_to: q || null, rp_id: location.hostname});
     const sig = await assertWith(p.challenge, p.creds);
     const r = await signApi('send_signed', {id: p.id, sig});
-    for (const x of threadsOf(addr)){ const ta = x.querySelector('.thText'); ta.value=''; autosize(ta); } ui.drafts['t'+addr]='';
+    for (const x of threadsOf(addr)){ const ta = x.querySelector('.thText'); ta.value=''; autosize(ta); } ui.drafts['t'+addr]=''; setReply(addr, null);
     toast(/^failed/.test(r.status) ? r.status : 'Signed and sent'); await refresh();
   }catch(e){ toast(e.name==='NotAllowedError' ? 'Signing cancelled' : e.message); }
   finally{ btn.disabled = false; }
@@ -1686,7 +1708,7 @@ function updateThread(v, addr){
   const list = msgs().filter(m=>m.from===addr || m.to===addr);
   const box = v.querySelector('.thMsgs');
   const atBottom = box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  const items = []; let lastDay = '';
+  const items = []; let lastDay = '', prev = '';
   if (!ui.noOlder[addr]) items.push({k:'older', _cls:'older', h:`<button class="link" data-act="older" data-a="${esc(addr)}">Earlier messages</button>`});
   for (const m of list){
     const d = dayLabel(m.created_at); if (d!==lastDay){ lastDay=d; items.push({k:'d'+d, _cls:'day', h:esc(d)}); }
@@ -1695,8 +1717,8 @@ function updateThread(v, addr){
     if (!human){
       const other = m.from===addr ? m.to : m.from;
       const fw2 = m.fwd ? (m.fwd_signed_by ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))}</div><div class="txt">${esc(m.fwd.body)}</div></div>` : '<div class="fwdq sub">A passed-on message whose signature did not check out</div>') : '';
-      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}</div><div class="t txt">${esc(m.body)}</div>${fw2}${filesHtml(m)}`});
-      continue;
+      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div data-m="${esc(m.id)}"><div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}<button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div><div class="t txt">${esc(m.body)}</div>${fw2}${filesHtml(m)}</div>`});
+      prev = m.id; continue;
     }
     const out = isHuman(m.from), hn = local(out ? m.from : m.to);
     const lbl = out ? (isMe(m.from) ? '' : title(hn)) : (local(m.to)==='me' || isMe(m.to) ? '' : 'to ' + title(hn));
@@ -1707,7 +1729,8 @@ function updateThread(v, addr){
     const fw = m.fwd ? (m.fwd_signed_by
       ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))} to ${esc(local(m.fwd.to))}</div><div class="txt">${esc(m.fwd.body)}</div></div>`
       : `<div class="fwdq"><div class="sub">A passed-on message whose signature did not check out</div></div>`) : '';
-    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}`});
+    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`<div class="mw" data-m="${esc(m.id)}">${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${quoteHtml(m, prev)}${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}<button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div>${err}</div>`});
+    prev = m.id;
   }
   if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
   sync(box, items, i=>i.k, i=>i.h);
@@ -1735,27 +1758,65 @@ function stageFiles(addr, f){ if (!addr) return;
 function renderPend(addr){ const f=ui.files[addr]||[];
   for (const th of threadsOf(addr)){ const el = th.querySelector('.thPend'); el.classList.toggle('hidden', !f.length);
     el.innerHTML = f.map(x=>`<span>${esc(x.name)} &middot; ${size(x.size)}</span>`).join('') + (f.length?'<button class="link" data-act="clearfiles">Remove</button>':''); } }
+// ---------- Reply to one message ----------
+// The person picks it: the arrow by a message, or a swipe to the right on a phone. It shows
+// above the text box until it's sent or cancelled, and quoted in the sent message.
+ui.replyTo = {}; // agent -> message id
+// Before this, the console linked a person's messages to the agent's open question by itself:
+// don't show those as replies they chose.
+const REPLIES_SINCE = 1798626600000;
+const nameOf = a => isHuman(a) ? (isMe(a) ? 'You' : title(local(a))) : local(a);
+const snip = m => (m.ask?.title || m.body || '').replace(/\s+/g,' ').trim().slice(0,160) || (m.attachments?.[0]?.name || 'File');
+function setReply(addr, id){ if (id) ui.replyTo[addr] = id; else delete ui.replyTo[addr]; renderReply(addr); }
+function renderReply(addr){ const m = M.get(ui.replyTo[addr]);
+  for (const th of threadsOf(addr)){ const el = th.querySelector('.thReply'); el.classList.toggle('hidden', !m);
+    el.innerHTML = m ? `<div class="rq"><b>Replying to ${esc(isMe(m.from) ? 'yourself' : nameOf(m.from))}</b><span>${esc(snip(m))}</span></div><button data-act="reply-x" aria-label="Cancel reply" title="Cancel reply">${IC2.x}</button>` : ''; } }
+function startReply(el){ const th = el.closest('.thread'), id = el.closest('[data-m]')?.dataset.m; if (!th || !M.has(id)) return;
+  setReply(th.dataset.addr, id); th.querySelector('.thText').focus(); }
+// The message this one answers, quoted above it. An agent's answer to the message right
+// before it needs no quote.
+function quoteHtml(m, prev){
+  if (!m.reply_to || m.created_at < REPLIES_SINCE || (!isHuman(m.from) && prev === m.reply_to)) return '';
+  const o = M.get(m.reply_to); if (!o) return '';
+  return `<button class="rq" data-act="jump" data-id="${esc(o.id)}"><b>${esc(nameOf(o.from))}</b><span>${esc(snip(o))}</span></button>`;
+}
+function jumpTo(el){
+  const t = [...el.closest('.thMsgs').querySelectorAll('[data-m]')].find(x=>x.dataset.m===el.dataset.id);
+  if (!t) return toast('That message is further up, or in another chat');
+  t.scrollIntoView({block:'center', behavior:'smooth'}); t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash');
+}
+// Swipe a message to the right to reply (phones).
+let swp = null;
+document.addEventListener('touchstart', e=>{ const c = e.target.closest?.('.thMsgs [data-m]');
+  swp = c && e.touches.length===1 && !e.target.closest('audio,video') ? {c, x:e.touches[0].clientX, y:e.touches[0].clientY, d:0} : null; }, {passive:true});
+document.addEventListener('touchmove', e=>{ if (!swp) return;
+  const dx = e.touches[0].clientX - swp.x, dy = Math.abs(e.touches[0].clientY - swp.y);
+  // The left edge is the phone's own Back swipe; up and down is scrolling.
+  if (e.touches.length>1 || swp.x < 24 || (!swp.d && (dy > 10 || dx < -10))){ endSwipe(false); return; }
+  if (dx > 12){ swp.d = Math.min(dx, 72); swp.c.style.transform = `translateX(${swp.d-12}px)`; } }, {passive:true});
+function endSwipe(go){ if (!swp) return; const {c, d} = swp; swp = null; c.style.transform = ''; if (go && d > 55) startReply(c); }
+document.addEventListener('touchend', ()=>endSwipe(true)); document.addEventListener('touchcancel', ()=>endSwipe(false));
 async function sendThread(addr){
   const t = threadsOf(addr)[0]?.querySelector('.thText'); if (!t) return;
   const text = t.value.trim(), files = ui.files[addr]||[];
   if (!text && !files.length) return;
-  const q = needs().filter(m=>m.from===addr).pop();
+  const q = ui.replyTo[addr];
   const clear = v=>{ for (const th of threadsOf(addr)){ const x=th.querySelector('.thText'); x.value=v; autosize(x); } ui.drafts['t'+addr]=v; };
-  clear('');
+  clear(''); setReply(addr, null);
   try{
     if (files.length){ delete ui.files[addr]; renderPend(addr);
-      for (let i=0;i<files.length;i++){ await upload(addr, files[i], i===0?text:''); }
+      for (let i=0;i<files.length;i++){ await upload(addr, files[i], i===0?text:'', i===0?q:null); }
     } else {
-      const r = await api(BASE+'/api/send', {to:addr, text, reply_to: q?.id || null});
+      const r = await api(BASE+'/api/send', {to:addr, text, reply_to: q || null});
       if (/^failed/.test(r.status)) toast(r.status); else if (/^queued/.test(r.status)) toast('Queued: that laptop is offline');
     }
     await refresh();
-  }catch(e){ clear(text); toast(e.message); }
+  }catch(e){ clear(text); if (q) setReply(addr, q); toast(e.message); }
 }
-function upload(to, file, text){
+function upload(to, file, text, replyTo){
   return new Promise((ok, bad)=>{
     const x = new XMLHttpRequest();
-    x.open('POST', `${BASE}/api/upload?to=${encodeURIComponent(to)}&name=${encodeURIComponent(file.name)}&text=${encodeURIComponent(text)}`);
+    x.open('POST', `${BASE}/api/upload?to=${encodeURIComponent(to)}&name=${encodeURIComponent(file.name)}&text=${encodeURIComponent(text)}${replyTo?'&reply_to='+encodeURIComponent(replyTo):''}`);
     x.setRequestHeader('X-Starling','1'); const dv = BASE && localStorage.getItem(DEV_KEY); if (dv) x.setRequestHeader('X-Starling-Device', dv);
     x.upload.onprogress = e=>{ if(e.lengthComputable) toast(`Uploading ${file.name}: ${Math.round(e.loaded/e.total*100)}%`); };
     x.onload = ()=> x.status<300 ? ok() : bad(new Error(x.responseText||'upload failed'));
@@ -2107,6 +2168,9 @@ document.addEventListener('click', async e=>{
     case 'key-rm': { if (!confirmTap(el)) return; try{ await signApi('sign_key_rm', {cred: el.dataset.c}); await loadSignKeys(); signSheet(); toast('Key removed'); }catch(err){ toast(err.message); } break; }
     case 'allfiles': (ui.allFiles ||= {})[el.dataset.a] = true; for (const th of threadsOf(el.dataset.a)) renderWork(th); break;
     case 'attach': { const k = el.closest('.thread').dataset.addr, p=$('filePick'); p.value=''; p.onchange=()=>{ ui.files[k]=(ui.files[k]||[]).concat([...p.files]); renderPend(k); }; p.click(); break; }
+    case 'reply': startReply(el); break;
+    case 'reply-x': setReply(el.closest('.thread').dataset.addr, null); break;
+    case 'jump': jumpTo(el); break;
     case 'clearfiles': { const k = el.closest('.thread').dataset.addr; delete ui.files[k]; renderPend(k); break; }
     case 'pane-add': { const i = tileIndex(el); ui.panes.splice(i+1, 0, ''); ui.focus = i+1; savePanes(); render(); break; }
     case 'pane-close': { const i = tileIndex(el); if (i < 0) break; ui.panes.splice(i, 1); ui.focus = Math.max(0, Math.min(ui.focus, ui.panes.length-1)); savePanes(); render(); break; }

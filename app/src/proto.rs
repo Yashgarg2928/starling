@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 16;
+pub const CONSOLE_REV: u32 = 17;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -310,9 +310,10 @@ fn defang(s: &str) -> String {
 
 /// A message as agents see it. `signed_by`: the person whose signature this laptop checked
 /// (None if unsigned or it didn't check out); `fwd_signed_by`: the same for a passed-on message.
-pub fn format_for_agent(env: &Envelope, signed_by: Option<&str>, fwd_signed_by: Option<&str>) -> String {
+/// `quote`: the message a person replied to (who wrote it, how it starts).
+pub fn format_for_agent(env: &Envelope, signed_by: Option<&str>, fwd_signed_by: Option<&str>, quote: Option<(&str, &str)>) -> String {
     let mut s = format!(
-        "<starling-message id=\"{}\" from=\"{}\" to=\"{}\" trust=\"{}\"{}{}{}{}>\n{}\n",
+        "<starling-message id=\"{}\" from=\"{}\" to=\"{}\" trust=\"{}\"{}{}{}{}>\n{}{}\n",
         env.id,
         env.from,
         env.to,
@@ -324,6 +325,7 @@ pub fn format_for_agent(env: &Envelope, signed_by: Option<&str>, fwd_signed_by: 
         if env.end { " ended=\"true\"" } else if env.auto { " auto=\"true\"" } else { "" },
         signed_by.map(|h| format!(" signed=\"{h}\"")).unwrap_or_default(),
         env.via.as_ref().map(|v| format!(" via=\"{}\"", defang(v).replace('"', "'"))).unwrap_or_default(),
+        quote.map(|(f, t)| format!("[In reply to this message from {}: \"{}\"]\n", defang(f), defang(t))).unwrap_or_default(),
         defang(&env.body)
     );
     for a in &env.attachments {

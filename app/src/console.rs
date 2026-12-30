@@ -440,6 +440,8 @@ struct UploadQ {
     name: String,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    reply_to: Option<String>,
 }
 
 /// Streams the upload to disk (no size limit), then sends it as a file.
@@ -456,9 +458,12 @@ async fn upload(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap
         f.write_all(&chunk).await.map_err(|e| err(e.into()))?;
     }
     f.flush().await.map_err(|e| err(e.into()))?;
-    let r = dispatch(&d, &caller, "send", &json!({"to": q.to, "text": q.text, "files": [path.display().to_string()]}))
+    let r = dispatch(&d, &caller, "send", &json!({"to": q.to, "text": q.text, "files": [path.display().to_string()], "reply_to": q.reply_to}))
         .await
         .map_err(err)?;
+    if let Some(id) = q.reply_to {
+        d.human_read(&[id]).await.ok();
+    }
     Ok(Json(r))
 }
 

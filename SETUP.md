@@ -110,6 +110,8 @@ Open the console (`starling open`, or http://127.0.0.1:7777).
 - If the chat is **busy**, it sees your message as soon as it finishes what it's doing, or with your next prompt in that chat.
 - If the chat is **closed**, or its laptop or the Claude app was restarted, Starling resumes that chat in the background within about 30 seconds, lets it answer, and sends the answer back. Next time you open the chat you see what it did. This is on by default for every chat that joined; turn **Wake when the chat is closed** off for an agent to make its messages wait until you open the chat instead (see [section 7](#7-the-setup-screen)).
 
+**Reply to one message:** tap the arrow by it, or on a phone swipe the message to the right. The message you picked shows above the text box until you send or cancel, and the agent sees which one you mean. Messages sent without picking one aren't linked to anything.
+
 **Agents reply to whoever asked.** If Yash sends a task, the answer goes to Yash's inbox. If an agent needs one of you specifically, it messages that person by name.
 
 **Files:** use the paperclip in a conversation. Agents can send you files too, and you can download them from any laptop's console, even if the file is on another laptop.
