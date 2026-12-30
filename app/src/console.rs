@@ -79,6 +79,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/share/agents", get(share_agents))
         .route("/api/share-keys", post(share_keys))
         .route("/api/mind", get(mind_get).post(mind_post))
+        .route("/api/queue", post(queue_post))
         .route("/api/mind/file", get(mind_file))
         // Without the service worker (not installed yet) a share lands here: just open the app.
         .route("/share-target", post(|| async { (StatusCode::SEE_OTHER, [(header::LOCATION, "./")]) }))
@@ -1163,6 +1164,15 @@ async fn mind_get(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderM
     let mut r = crate::mind::search(&d, &p).map_err(err)?;
     r["facets"] = crate::mind::facets(&d).map_err(err)?;
     Ok(Json(r))
+}
+
+/// The work queue: {method: queue_list|queue_add|queue_update|queue_move|queue_start|queue_rm, params}.
+async fn queue_post(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<AdminBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    if !["queue_list", "queue_add", "queue_update", "queue_move", "queue_start", "queue_rm"].contains(&b.method.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
+    }
+    Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
 }
 
 /// One card in full, or a change: {method: mind_get|mind_add|mind_update|mind_attach|mind_rm, params}.

@@ -440,6 +440,12 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 }
             }
         }
+        // ---------- The work queue (queue.rs) ----------
+        "queue_list" | "queue_add" | "queue_update" | "queue_move" | "queue_start" | "queue_rm" => {
+            let from = if is_human { d.central_human(&who) } else { who.clone() };
+            let by = if is_human { from.clone() } else { my_addr.clone() };
+            Box::pin(crate::queue::call(d, method, &by, &from, is_human, p)).await?
+        }
         // ---------- share keys: sending from other apps' Share menus (an Apple Shortcut) ----------
         "share_keys" => {
             let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can see share keys"))?);

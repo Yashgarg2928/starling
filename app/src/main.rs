@@ -10,6 +10,7 @@ mod mcp;
 mod mind;
 mod paths;
 mod proto;
+mod queue;
 mod relay;
 mod webpush;
 mod service;

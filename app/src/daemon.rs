@@ -341,6 +341,9 @@ impl Daemon {
         if let Ok(list) = self.store.mind_index() {
             self.broadcast(Frame::MindIndex { list }).await;
         }
+        if let Ok(list) = self.store.task_index() {
+            self.broadcast(Frame::QueueIndex { list }).await;
+        }
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
         }
@@ -616,6 +619,11 @@ impl Daemon {
         self.broadcast(Frame::Mind { items }).await;
     }
 
+    /// Work queue tasks that just changed here.
+    pub async fn push_tasks(&self, items: Vec<crate::queue::Task>) {
+        self.broadcast(Frame::Queue { items }).await;
+    }
+
     /// Send every share key (hashes) to the other laptops.
     pub async fn push_share_keys(&self) {
         let keys = self.store.share_keys().unwrap_or_default();
@@ -849,7 +857,7 @@ impl Daemon {
         files: Vec<PathBuf>,
         flags: SendFlags,
     ) -> Result<StoredMsg> {
-        let SendFlags { auto, end, needs_you, signed, forward, via, ask, answer } = flags;
+        let SendFlags { auto, end, needs_you, signed, forward, via, ask, answer, keep_asks } = flags;
         if body.len() > MAX_BODY {
             bail!("message too long ({} bytes, max {}): send it as a file instead", body.len(), MAX_BODY);
         }
@@ -966,7 +974,7 @@ impl Daemon {
             if a.kind != "context" {
                 let _ = self.resolve(std::slice::from_ref(&a.ask)).await;
             }
-        } else if is_human {
+        } else if is_human && !keep_asks {
             let (agent, _) = split_addr(&to);
             if !self.is_human(agent)
                 && let Ok(ids) = self.store.open_asks(&to, from_agent)
@@ -1021,7 +1029,7 @@ impl Daemon {
     /// "agent" → "agent@thisdevice"; a human's bare name ("yash", "me") → "yash@thisdevice"
     /// (humans' inboxes are mesh-wide, so delivering on this device reaches them everywhere).
     /// Checks the device exists.
-    fn normalize(&self, to: &str, follow_renames: bool) -> Result<String> {
+    pub fn normalize(&self, to: &str, follow_renames: bool) -> Result<String> {
         let (agent, dev) = split_addr(to.trim());
         let dev = dev.unwrap_or(&self.name);
         if !valid_name(agent) || !valid_name(dev) {
@@ -1091,6 +1099,7 @@ impl Daemon {
 
     /// Message is now stored on this device: hand it to its recipient.
     async fn deliver_local(self: Arc<Self>, env: Envelope, local_sender: bool) {
+        crate::queue::on_message(&self, &env).await;
         let now_to = self.current_addr(&env.to);
         let (agent, _) = split_addr(&now_to);
         let agent = agent.to_string();
@@ -2063,6 +2072,26 @@ impl Daemon {
                     self.store.mind_put(it).ok();
                 }
             }
+            Frame::QueueIndex { list } => {
+                let batches = crate::queue::newer_than(&self.store, &list);
+                if !batches.is_empty() {
+                    let d = self.clone();
+                    let peer = from.id.clone();
+                    tokio::spawn(async move {
+                        for items in batches {
+                            let Ok(json) = serde_json::to_string(&Frame::Queue { items }) else { continue };
+                            if d.send_frame(&peer, &json).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+            Frame::Queue { items } => {
+                for t in items.iter().take(500) {
+                    self.store.task_put(t).ok();
+                }
+            }
             Frame::ShareKeys { keys } => {
                 for k in keys.iter().take(500) {
                     self.store.merge_share_key(k).ok();
@@ -2406,6 +2435,9 @@ pub struct SendFlags {
     pub ask: Option<crate::asks::Ask>,
     /// A person's answer (or question) from an ask's card.
     pub answer: Option<crate::asks::Answer>,
+    /// A person's message that doesn't answer anything (starting a task): what the agent
+    /// asked them stays open.
+    pub keep_asks: bool,
 }
 
 /// A wake command with Claude Code's permission prompts off (`--permission-mode bypassPermissions`).

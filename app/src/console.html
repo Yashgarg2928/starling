@@ -138,6 +138,29 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .abtn.pri{background:var(--text);color:var(--bg);border-color:var(--text)}
 .askq{display:flex;gap:8px;margin-top:8px;align-items:flex-end}
 .askq.hidden{display:none}
+.queue{max-width:760px;margin:0 auto;padding-bottom:40px}
+.qhead{display:flex;align-items:flex-start;gap:8px}
+.qhead .atitle{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere;color:var(--text)}
+.qmove{display:flex;flex:0 0 auto;margin:2px -6px 0 0}
+.qmove button{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--dim)}
+.qmove button:hover{background:var(--s3);color:var(--text)}
+.qmove svg{width:19px;height:19px}
+.qst{font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--s3);color:var(--dim)}
+.st-working{color:var(--green);background:rgba(62,207,122,.13)}
+.st-started{color:var(--blue);background:rgba(90,167,255,.13)}
+.st-blocked{color:var(--amber);background:rgba(245,176,65,.13)}
+.qnote{margin-top:4px;color:var(--dim);font-size:14px}
+.qrow{display:flex;gap:8px;margin-top:12px;align-items:center}
+.qrow .field{flex:1 1 150px;width:auto;min-width:0}
+.qsel{height:40px;padding:0 10px;border-radius:10px;background:var(--s2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:14px;max-width:210px;min-width:0}
+.qsel[data-qu=priority]{flex:0 0 auto}
+.qsel.p-urgent{color:var(--red)}.qsel.p-high{color:var(--amber)}.qsel.p-low{color:var(--dim)}
+.qrow .abtn{margin-left:auto;flex:0 0 auto}
+.qt .acts{flex-wrap:wrap}
+.qt.fin .atitle{color:var(--dim)}
+.qlog{margin-top:6px;font-size:13px;color:var(--dim)}
+.qlog>div{margin-top:4px;overflow-wrap:anywhere}
+.qlog>div>span:first-child{display:inline-block;min-width:34px;color:var(--faint)}
 .reply{display:flex;gap:8px;margin-top:12px;align-items:flex-end}
 .reply textarea{flex:1;min-height:42px;max-height:140px;padding:10px 12px;border-radius:11px;background:var(--s2);border:1px solid transparent;outline:none;resize:none}
 .reply textarea:focus{border-color:var(--s3)}
@@ -457,6 +480,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
       <button class="nav" data-go="needs">Needs you<span class="count hidden" data-badge="needs"></span></button>
       <button class="nav" data-go="agents">Agents<span class="count unread hidden" data-badge="unread"></span></button>
       <button class="nav" data-go="activity">Activity</button>
+      <button class="nav" data-go="queue">Queue</button>
       <button class="nav" data-go="mind">Mind</button>
       <button class="nav hidden" data-go="setup" data-admin>Setup</button>
     </aside>
@@ -468,6 +492,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
     <button data-go="needs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>Needs you<span class="count hidden" data-badge="needs"></span></button>
     <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents<span class="count unread hidden" data-badge="unread"></span></button>
     <button data-go="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Activity</button>
+    <button data-go="queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Queue</button>
     <button data-go="mind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.5h11v15l-5.5-3.6-5.5 3.6z"/></svg>Mind</button>
     <button data-go="setup" data-admin class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Setup</button>
   </nav>
@@ -753,7 +778,7 @@ function onRoute(){
     const open = ()=> S ? shareComposeSheet(sh[1]) : setTimeout(open, 300); open(); return; }
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
-  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','mind','setup'].includes(v)?v:'agents'}; }
+  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','queue','mind','setup'].includes(v)?v:'agents'}; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
@@ -777,7 +802,7 @@ function render(){
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
   const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
   document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
-  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central' || route.v==='mind');
+  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central' || route.v==='mind' || route.v==='queue');
   document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
 
   // On wide screens chats live in the panes on the right (side by side); on phones a chat
@@ -787,7 +812,7 @@ function render(){
     if (route.v==='thread'){ const a = route.addr; route = {v: route.from||'agents'}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
     document.querySelector('main').classList.toggle('split', ui.panes.length > 1);
     mountView(v, route.v);
-    if (route.v !== 'setup' && route.v !== 'central' && route.v !== 'mind') renderPanes(); // hidden then: don't mark anything seen
+    if (route.v !== 'setup' && route.v !== 'central' && route.v !== 'mind' && route.v !== 'queue') renderPanes(); // hidden then: don't mark anything seen
   } else {
     if (route.v==='thread'){ if(mounted!=='t:'+route.addr){ mounted='t:'+route.addr; v.innerHTML=''; mountThread(v, route.addr); } updateThread(v, route.addr); }
     else mountView(v, route.v);
@@ -1408,6 +1433,105 @@ async function mdSendGo(btn){
   try{ await api(BASE+'/api/send', {to, text}); closeSheet(); toast('Sent to '+local(to)); }catch(e){ toast(e.message); btn.disabled = false; }
 }
 
+// ---------- Queue: work waiting for agents, in priority order ----------
+const QU = {tasks:null, who:'', open:new Set(), t:null, doneOpen:false, busy:false};
+const QP = ['urgent','high','normal','low'];
+const QST = {queued:'Waiting', started:'Sent, not begun', working:'Working', blocked:'Blocked', done:'Done', cancelled:'Cancelled'};
+const quApi = (method, params) => api(BASE+'/api/queue', {method, params: params||{}});
+const UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+const DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+const quBy = a => a.includes('@') ? local(a) : (a===meName() ? 'you' : title(a));
+MOUNT.queue = v => {
+  v.innerHTML = `<div class="queue"><div class="vh"><h1>Queue</h1><button class="act" data-act="qu-add">Add work</button></div>
+    <div class="mchips" id="quWho"></div><div id="quList"></div><div id="quEmpty" class="empty hidden"></div></div>`;
+  if (QU.tasks) quRender(); quLoad();
+};
+UPDATE.queue = () => {};
+setInterval(()=>{ if (!document.hidden && route.v==='queue' && !QU.busy) quLoad(true); }, 5000);
+async function quLoad(quiet){
+  try{ const r = await quApi('queue_list', {status:'all'}); QU.tasks = r.tasks||[]; quRender(); }
+  catch(e){ if (!quiet) toast(e.message); }
+}
+function quRender(){
+  const box = $('quList'); if (!box || !QU.tasks) return;
+  // The picker is open: a redraw would close it under the person's finger.
+  if (document.activeElement?.closest?.('#quList select')) return;
+  const live = QU.tasks.filter(t=>t.status!=='done' && t.status!=='cancelled');
+  const names = [...new Set(live.map(t=>t.assignee).filter(Boolean))].sort();
+  const none = live.filter(t=>!t.assignee).length;
+  if (QU.who && QU.who!=='none' && !names.includes(QU.who)) QU.who = '';
+  if (QU.who==='none' && !none) QU.who = '';
+  const chip = (v, label, n) => `<button class="mchip${QU.who===v?' on':''}" data-act="qu-who" data-v="${esc(v)}">${esc(label)}<i>${n}</i></button>`;
+  $('quWho').innerHTML = names.length ? chip('', 'All', live.length) + (none ? chip('none', 'No agent yet', none) : '') + names.map(a=>chip(a, local(a), live.filter(t=>t.assignee===a).length)).join('') : '';
+  const shown = QU.tasks.filter(t=>!QU.who || (QU.who==='none' ? !t.assignee : t.assignee===QU.who));
+  const sec = [['Working on it', t=>t.status==='started'||t.status==='working'], ['Blocked', t=>t.status==='blocked'], ['Waiting', t=>t.status==='queued']];
+  const items = [];
+  for (const [label, test] of sec){ const l = shown.filter(test); if (!l.length) continue;
+    items.push({k:'s:'+label, _cls:'nsec', h:`${label}<span>${l.length}</span>`});
+    for (const t of l) items.push({k:t.id, _cls:'card qt', h:quCard(t)}); }
+  const done = shown.filter(t=>t.status==='done'||t.status==='cancelled').sort((a,b)=>b.finished_at-a.finished_at);
+  if (done.length){ items.push({k:'s:done', _cls:'others', h:`<button data-act="qu-done">${done.length} finished this week ${IC.chev}</button>`});
+    if (QU.doneOpen) for (const t of done) items.push({k:t.id, _cls:'card qt fin', h:quCard(t)}); }
+  sync(box, items, i=>i.k, i=>i.h);
+  const e = $('quEmpty'); e.classList.toggle('hidden', items.length>0);
+  e.textContent = 'No work in the queue. Tap Add work, or ask an agent to put its next jobs here.';
+}
+function quAgents(sel, none){
+  const l = agents().slice().sort((a,b)=>a.address.localeCompare(b.address));
+  const extra = sel && !l.some(a=>a.address===sel) ? `<option value="${esc(sel)}" selected>${esc(local(sel))}</option>` : '';
+  return `<option value="">${none}</option>${extra}${l.map(a=>`<option value="${esc(a.address)}"${a.address===sel?' selected':''}>${esc(local(a.address))} (${esc(a.device)})</option>`).join('')}`;
+}
+function quCard(t){
+  const id = esc(t.id), fin = t.status==='done'||t.status==='cancelled', open = QU.open.has(t.id);
+  const pri = `<select class="qsel p-${t.priority}" data-qu="priority" data-id="${id}" aria-label="Priority">${QP.map(p=>`<option value="${p}"${p===t.priority?' selected':''}>${title(p)}</option>`).join('')}</select>`;
+  const who = `<select class="qsel" data-qu="assignee" data-id="${id}" aria-label="Agent">${quAgents(t.assignee, 'Choose agent')}</select>`;
+  const act = t.status==='queued' ? `<button class="abtn pri" data-act="qu-start" data-id="${id}">Start</button>`
+    : t.status==='blocked' ? `<button class="abtn pri" data-act="qu-start" data-id="${id}">Start again</button>` : '';
+  const when = fin ? ago(t.finished_at||t.updated_at) : t.started_at && t.status!=='queued' ? ago(t.started_at) : ago(t.created_at);
+  return `<div class="top"><span class="qst st-${t.status}">${QST[t.status]||esc(t.status)}</span>${fin && t.assignee?`<span class="tag">${esc(local(t.assignee))}</span>`:''}${t.area?`<span class="tag">${esc(t.area)}</span>`:''}<span class="meta">${when}</span></div>
+    <div class="qhead"><button class="atitle" data-act="qu-open" data-id="${id}" aria-expanded="${open}">${esc(t.title)}</button>
+      ${fin?'':`<span class="qmove"><button data-act="qu-move" data-dir="up" data-id="${id}" aria-label="Raise priority" title="Raise">${UP}</button><button data-act="qu-move" data-dir="down" data-id="${id}" aria-label="Lower priority" title="Lower">${DOWN}</button></span>`}</div>
+    ${t.note?`<div class="qnote txt">${esc(t.note)}</div>`:''}
+    ${fin?'':`<div class="qrow">${pri}${who}${act}</div>`}
+    ${open?`<div class="actx">${t.details?`<div class="txt">${esc(t.details)}</div>`:''}
+      <div class="qlog">${t.log.slice().reverse().map(l=>`<div><span>${esc(ago(l.at))}</span><b>${esc(quBy(l.by))}</b> <span class="lt">${esc(l.text)}</span></div>`).join('')}</div></div>
+      <div class="acts">${fin?`<button class="link" data-act="qu-set" data-s="queued" data-id="${id}">Put back in the queue</button>`:`<button class="link" data-act="qu-set" data-s="done" data-id="${id}">Mark done</button>${t.status!=='queued'?`<button class="link" data-act="qu-set" data-s="queued" data-id="${id}">Stop</button>`:''}<button class="link" data-act="qu-edit" data-id="${id}">Edit</button>`}
+      ${t.assignee?`<button class="link" data-act="open" data-a="${esc(t.assignee)}">Open chat</button>`:''}<button class="link" data-act="qu-rm" data-id="${id}">Remove</button></div>`:''}`;
+}
+function quSheet(t){
+  sheet(`<h2>${t?'Edit':'Add work'}</h2><input class="field" id="quTitle" placeholder="What needs doing" autocomplete="off" maxlength="200" value="${esc(t?.title||'')}">
+    <textarea class="sheetta" id="quDet" placeholder="Details (optional): files, links, what done looks like">${esc(t?.details||'')}</textarea>
+    ${t?'':`<div class="qrow"><select class="field" id="quPri" aria-label="Priority">${QP.map(p=>`<option value="${p}"${p==='normal'?' selected':''}>${title(p)} priority</option>`).join('')}</select>
+    <select class="field" id="quTo" aria-label="Agent">${quAgents(QU.who!=='none'?QU.who:'', 'Choose agent later')}</select></div>`}
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button>
+    ${t?'':'<button class="btn" data-act="qu-save" data-start="1">Add and start</button>'}<button class="btn pri" data-act="qu-save" data-id="${esc(t?.id||'')}">${t?'Save':'Add'}</button></div>`);
+  setTimeout(()=>$('quTitle')?.focus(), 50);
+}
+async function quDo(method, params, el, done){
+  QU.busy = true; if (el) el.disabled = true;
+  try{ const r = await quApi(method, params);
+    if (r.task && QU.tasks){ const i = QU.tasks.findIndex(t=>t.id===r.task.id); if (i>=0) QU.tasks[i] = r.task; }
+    if (done) toast(done); return r; }
+  catch(e){ toast(e.message); return null; }
+  finally{ if (el) el.disabled = false; QU.busy = false; await quLoad(true); }
+}
+async function quSave(el){
+  const id = el.dataset.id, start = !!el.dataset.start, ttl = $('quTitle').value.trim(), details = $('quDet').value.trim();
+  if (!ttl) return toast('Say what needs doing');
+  if (id){ if (await quDo('queue_update', {id, title:ttl, details}, el)) closeSheet(); return; }
+  const assignee = $('quTo').value, priority = $('quPri').value;
+  if (start && !assignee){ toast('Choose the agent to start'); return $('quTo').focus(); }
+  const r = await quDo('queue_add', {title:ttl, details, priority, assignee}, el); if (!r) return;
+  closeSheet();
+  if (start) await quDo('queue_start', {id:r.task.id}, null, 'Started: sent to '+local(assignee)); else toast('Added');
+}
+document.addEventListener('change', async e=>{
+  const el = e.target.closest('[data-qu]'); if (!el) return;
+  const t = QU.tasks?.find(x=>x.id===el.dataset.id), k = el.dataset.qu; el.blur();
+  const run = t && k==='assignee' && ['started','working','blocked'].includes(t.status);
+  await quDo('queue_update', {id: el.dataset.id, [k]: el.value}, null, run ? 'Agent changed: tap Start to give it to them' : k==='priority' ? 'Priority: '+el.value : '');
+});
+
 // ---------- Share from other apps ----------
 // iPhone/iPad/Mac: an Apple Shortcut in the Share menu, with a share key (made here, shown
 // once). Android/Windows: the installed Starling app itself appears in the Share menu.
@@ -1953,6 +2077,19 @@ document.addEventListener('click', async e=>{
     case 'md-open': mdOpen(el.dataset.id); break;
     case 'md-close': mdClose(); break;
     case 'md-f': { const k = el.dataset.k; if (!k) MD.f = {}; else if (MD.f[k]===el.dataset.v) delete MD.f[k]; else MD.f[k] = el.dataset.v; mdLoad(); break; }
+    case 'qu-add': quSheet(); break;
+    case 'qu-save': quSave(el); break;
+    case 'qu-who': QU.who = el.dataset.v; quRender(); break;
+    case 'qu-done': QU.doneOpen = !QU.doneOpen; quRender(); break;
+    case 'qu-open': QU.open.has(id) ? QU.open.delete(id) : QU.open.add(id); quRender(); break;
+    case 'qu-edit': quSheet(QU.tasks.find(t=>t.id===id)); break;
+    case 'qu-move': quDo('queue_move', {id, dir: el.dataset.dir, ...(QU.who?{assignee:QU.who}:{})}, el); break;
+    case 'qu-set': quDo('queue_update', {id, status: el.dataset.s}, el, {done:'Marked done', queued:'Back in the queue'}[el.dataset.s]); break;
+    case 'qu-start': { const t = QU.tasks.find(x=>x.id===id); if (!t.assignee){ toast('Choose an agent first'); el.closest('.qt').querySelector('[data-qu=assignee]').focus(); break; }
+      quDo('queue_start', {id}, el, 'Started: sent to '+local(t.assignee)); break; }
+    case 'qu-rm': { const t = QU.tasks.find(x=>x.id===id);
+      sheet(`<h2>Remove this work?</h2><p class="p">${esc(t.title)}</p><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="qu-rm-go" data-id="${esc(id)}">Remove</button></div>`); break; }
+    case 'qu-rm-go': closeSheet(); quDo('queue_rm', {id}, null, 'Removed'); break;
     case 'md-add': mdAddSheet(); break;
     case 'md-save': mdSave(el); break;
     case 'md-copy': { const r = MD.full[MD.sel]?.resources?.[+el.dataset.i]; if (!r) break; try{ await navigator.clipboard.writeText(r.text); toast('Copied'); }catch{ toast('Could not copy'); } break; }

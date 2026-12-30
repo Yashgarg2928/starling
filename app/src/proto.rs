@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 15;
+pub const CONSOLE_REV: u32 = 16;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -213,6 +213,10 @@ pub enum Frame {
     MindIndex { list: Vec<(String, i64)> },
     /// Starling Mind cards that changed, or that a peer is missing. The newest change wins.
     Mind { items: Vec<crate::mind::Item> },
+    /// The work queue: which tasks this laptop has (id, last change), every 20 s.
+    QueueIndex { list: Vec<(String, i64)> },
+    /// Tasks that changed, or that a peer is missing. The newest change wins.
+    Queue { items: Vec<crate::queue::Task> },
 }
 
 /// A key a human's device (an Apple Shortcut, say) uses to send messages from other apps'

@@ -127,6 +127,8 @@ impl Store {
                 updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS mind_url ON mind(url);
             CREATE VIRTUAL TABLE IF NOT EXISTS mind_fts USING fts5(id UNINDEXED, title, summary, tags, body, tokenize='porter unicode61');
+            CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY, item TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS share_keys (
                 hash TEXT PRIMARY KEY, human TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
