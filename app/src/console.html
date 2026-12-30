@@ -1255,21 +1255,39 @@ async function loadSignKeys(){
     ? "Sign and send: your fingerprint, face or PIN proves it's you"
     : 'Signed messages: set up your fingerprint, face or PIN first');
 }
-function mySignCreds(){ return canPasskey() ? (ui.signKeys||[]).filter(k=>k.mine && k.trusted && k.rp_id===location.hostname).map(k=>k.cred) : []; }
+// Keys that live on this device. A key made on the person's phone has the same address when they
+// open the phone link on a laptop, but asking for it there makes the browser say "scan with your
+// phone" instead of using the laptop's own fingerprint. The keys this browser made or used are
+// remembered here; before that, the label it was added with tells.
+const SIGN_HERE = 'starling_signhere';
+const signHere = () => { try{ return JSON.parse(localStorage.getItem(SIGN_HERE)||'[]'); }catch(e){ return []; } };
+function rememberSign(cred){ const l = signHere(); if (!l.includes(cred)) localStorage.setItem(SIGN_HERE, JSON.stringify(l.concat(cred).slice(-10))); }
+function onThisDevice(k){
+  if (k.rp_id !== location.hostname) return false;
+  const l = signHere(); if ((ui.signKeys||[]).some(x=>x.mine && l.includes(x.cred))) return l.includes(k.cred);
+  // A phone's browsers share its keys; a laptop's browsers may not.
+  const fam = x => /^(iPhone|iPad|Android)/.test(x) ? x.split(' (')[0] : x;
+  return fam(k.label||'') === fam(deviceLabel());
+}
+function mySignCreds(){ return canPasskey() ? (ui.signKeys||[]).filter(k=>k.mine && k.trusted && onThisDevice(k)).map(k=>k.cred) : []; }
 function deviceLabel(){ const u = navigator.userAgent;
   const dev = /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':'Device';
   const br = /Edg\//.test(u)?'Edge':/Chrome\//.test(u)?'Chrome':/Firefox\//.test(u)?'Firefox':/Safari\//.test(u)?'Safari':'browser';
   return `${dev} (${br}) on ${location.hostname}`; }
 async function assertWith(challenge, creds){
-  const a = await navigator.credentials.get({publicKey:{challenge: unb64u(challenge), rpId: location.hostname,
-    allowCredentials: creds.map(c=>({type:'public-key', id: unb64u(c)})), userVerification:'required', timeout:60000}});
+  const here = mySignCreds(), use = creds.filter(c=>here.includes(c));
+  if (!use.length){ signSheet(); throw new Error('Set up signing on this device first'); }
+  // 'internal' and 'client-device': this device's own fingerprint, never another device's.
+  const a = await navigator.credentials.get({publicKey:{challenge: unb64u(challenge), rpId: location.hostname, hints:['client-device'],
+    allowCredentials: use.map(c=>({type:'public-key', id: unb64u(c), transports:['internal']})), userVerification:'required', timeout:60000}});
+  rememberSign(b64u(a.rawId));
   return {cred: b64u(a.rawId), auth: b64u(a.response.authenticatorData), client: b64u(a.response.clientDataJSON), sig: b64u(a.response.signature)};
 }
 async function sendSigned(addr, btn){
   const th = threadsOf(addr)[0], t = th?.querySelector('.thText'); if (!t) return;
   if (!mySignCreds().length){
     if (!canPasskey()) return toast(/^[\d.]+$/.test(location.hostname) ? 'Open the console at localhost (not 127.0.0.1) to use fingerprint signing' : 'This browser cannot use passkeys');
-    signSheet(); return toast('Set up signing once: Add this device. Then the fingerprint button signs and sends.');
+    signSheet(); return toast('Set up signing on this device once. Then the fingerprint button signs and sends.');
   }
   const text = t.value.trim(); if (!text) return toast('Write the message, then sign it');
   if ((ui.files[addr]||[]).length) return toast('Signed messages are text only: send files separately');
@@ -1281,7 +1299,10 @@ async function sendSigned(addr, btn){
     const r = await signApi('send_signed', {id: p.id, sig});
     for (const x of threadsOf(addr)){ const ta = x.querySelector('.thText'); ta.value=''; autosize(ta); } ui.drafts['t'+addr]=''; setReply(addr, null);
     toast(/^failed/.test(r.status) ? r.status : 'Signed and sent'); await refresh();
-  }catch(e){ toast(e.name==='NotAllowedError' ? 'Signing cancelled' : e.message); }
+  }catch(e){
+    // Never signed in this browser yet: its key may not be here, so show how to set it up.
+    if (e.name==='NotAllowedError' && !mySignCreds().some(c=>signHere().includes(c))){ signSheet(); toast('Not signed. If your fingerprint did not come up, set up this device again'); }
+    else toast(e.name==='NotAllowedError' ? 'Signing cancelled' : e.message); }
   finally{ btn.disabled = false; }
 }
 async function addSignKey(btn){
@@ -1295,9 +1316,10 @@ async function addSignKey(btn){
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams:[{type:'public-key', alg:-7}],
       authenticatorSelection:{authenticatorAttachment:'platform', userVerification:'required', residentKey:'preferred'},
-      attestation:'none', timeout:60000}});
+      hints:['client-device'], attestation:'none', timeout:60000}});
     if (c.response.getPublicKeyAlgorithm && c.response.getPublicKeyAlgorithm() !== -7) throw new Error('This device made a key type Starling cannot check');
     const r = await signApi('sign_key_add', {cred: b64u(c.rawId), spki: b64u(c.response.getPublicKey()), rp_id: location.hostname, label: deviceLabel()});
+    rememberSign(b64u(c.rawId));
     await loadSignKeys(); signSheet();
     toast(r.trusted ? 'Signing is on for this device' : 'Added: now approve it with a device that already signs');
   }catch(e){ toast(e.name==='NotAllowedError' ? 'Cancelled' : e.message); }
@@ -1311,9 +1333,9 @@ async function approveKey(cred, btn){
   finally{ btn.disabled = false; }
 }
 function signSheet(){
-  const mine = (ui.signKeys||[]).filter(k=>k.mine), here = mine.find(k=>k.rp_id===location.hostname && k.trusted);
+  const mine = (ui.signKeys||[]).filter(k=>k.mine), here = mine.find(k=>k.trusted && onThisDevice(k)), waiting = mine.find(k=>!k.trusted && onThisDevice(k));
   const canApprove = mySignCreds().length > 0;
-  const row = k=>`<div class="keyrow"><span class="dot ${k.trusted?'working':'offline'}"></span><div class="mid"><div>${esc(k.label||'Key')}</div>
+  const row = k=>`<div class="keyrow"><span class="dot ${k.trusted?'working':'offline'}"></span><div class="mid"><div>${esc(k.label||'Key')}${onThisDevice(k)?' &middot; this device':''}</div>
       <div class="sub">${k.trusted?'Signs':'Waiting for approval'} &middot; added ${ago(k.added_at)==='now'?'just now':ago(k.added_at)+' ago'}</div></div>
       ${!k.trusted && canApprove ? `<button class="btn" data-act="key-approve" data-c="${esc(k.cred)}">Approve</button>` : ''}
       <button class="link" data-act="key-rm" data-c="${esc(k.cred)}">Remove</button></div>`;
@@ -1321,7 +1343,8 @@ function signSheet(){
     <p class="p">A signed message carries proof it came from you: your fingerprint, face or device PIN signs that exact message, and every laptop checks it. Agents treat a signed message as if you typed it in their own chat, whoever delivers it. Nobody else can make one: the key never leaves this device.</p>
     ${mine.map(row).join('') || '<p class="p">No signing keys yet.</p>'}
     ${mine.some(k=>!k.trusted) && !canApprove ? '<p class="p">To approve a new key, open Signing on a device that already signs and tap Approve there.</p>' : ''}
-    <div style="margin:14px 0">${here ? '<p class="p">This device can sign: use the fingerprint button next to Send.</p>'
+    <div style="margin:14px 0">${here ? `<p class="p">This device can sign: use the fingerprint button next to Send.</p>${canPasskey()?'<p class="p">Fingerprint not coming up? <button class="link" data-act="key-add">Set up this device again</button></p>':''}`
+      : waiting ? '<p class="p">This device is added. Approve it on a device that already signs, then it can sign too.</p>'
       : canPasskey() ? `<button class="btn pri" data-act="key-add" style="width:100%;justify-content:center">Add this device</button>
         <p class="p">${mine.some(k=>k.trusted) ? 'You already have a key, so this one has to be approved with it before it signs.' : 'Your first key is trusted right away. Add it yourself, now: after that, a new key needs your approval with a fingerprint.'}</p>`
       : `<p class="p">${/^[\d.]+$/.test(location.hostname) ? 'Open the console at http://localhost:'+(location.port||80)+' (not 127.0.0.1) to set up signing on this laptop.' : 'This browser cannot use passkeys.'}</p>`}</div>
