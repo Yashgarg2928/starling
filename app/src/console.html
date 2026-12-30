@@ -297,17 +297,18 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .b{max-width:82%;margin:6px 0;display:flex;flex-direction:column}
 .b .lbl{font-size:12px;color:var(--dim);margin:0 4px 3px;font-weight:600}
 .b .bub{padding:9px 12px;border-radius:16px;background:var(--s2)}
-.b .tm{font-size:11px;color:var(--faint);margin:3px 6px 0;display:flex;align-items:center;gap:4px}
+.b .tm{font-size:11px;color:var(--faint);margin:3px 6px 0}
+.br{display:flex;align-items:center;gap:2px;max-width:100%;min-width:0}
 .mw{display:flex;flex-direction:column;min-width:0;max-width:100%}
 .b > .c,.b .bub{max-width:100%;min-width:0}
 .b.out .mw{align-items:flex-end}
 .b.in .mw{align-items:flex-start}
 .mw,.aa [data-m]{transition:transform .15s}
-.rbtn{width:30px;height:24px;margin:-4px 0;display:inline-grid;place-items:center;color:var(--faint);vertical-align:middle}
-.rbtn svg{width:14px;height:14px}
-.rbtn:hover{color:var(--text)}
+.rbtn{flex:0 0 auto;width:34px;height:34px;border-radius:10px;display:inline-grid;place-items:center;color:var(--dim);vertical-align:middle}
+.aa .rbtn{height:24px;margin:-4px 0}
+.rbtn svg{width:17px;height:17px}
+.rbtn:hover{color:var(--text);background:var(--s2)}
 .b.out .rbtn{order:-1}
-@media (hover:hover){ .rbtn{opacity:0} .b:hover .rbtn,.aa:hover .rbtn,.rbtn:focus-visible{opacity:1} }
 .rq{display:block;width:100%;min-width:0;text-align:left;border-left:3px solid currentColor;padding:1px 0 1px 8px;font-size:13px;opacity:.75}
 .rq b{display:block;font-size:12px}
 .rq span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1730,7 +1731,7 @@ function updateThread(v, addr){
     const fw = m.fwd ? (m.fwd_signed_by
       ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))} to ${esc(local(m.fwd.to))}</div><div class="txt">${esc(m.fwd.body)}</div></div>`
       : `<div class="fwdq"><div class="sub">A passed-on message whose signature did not check out</div></div>`) : '';
-    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`<div class="mw" data-m="${esc(m.id)}">${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${quoteHtml(m, prev)}${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><div class="tm">${clock(m.created_at)}${mark(m)}<button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div>${err}</div>`});
+    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`<div class="mw" data-m="${esc(m.id)}">${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="br"><div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${quoteHtml(m, prev)}${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}</div>`});
     prev = m.id;
   }
   if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
