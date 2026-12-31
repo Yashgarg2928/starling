@@ -59,8 +59,14 @@ jobs:
           "$BIN" --home "$H" agent add bot --dir "$RUNNER_TEMP" --spawn "$SPAWN"
           "$BIN" --home "$H" agents
           "$BIN" --home "$H" send bot@ci "hello from CI"
-          sleep 10
-          "$BIN" --home "$H" inbox | tee "$RUNNER_TEMP/inbox.txt"
+          # After a start the daemon lets open chats check in for 75 s before it
+          # wakes anyone (SETTLE in daemon.rs), so give the reply up to 150 s.
+          for _ in $(seq 30); do
+            sleep 5
+            "$BIN" --home "$H" inbox >> "$RUNNER_TEMP/inbox.txt"
+            if grep -q "hello from CI" "$RUNNER_TEMP/inbox.txt"; then break; fi
+          done
+          cat "$RUNNER_TEMP/inbox.txt"
           grep -q "hello from CI" "$RUNNER_TEMP/inbox.txt"
       - name: package
         shell: bash
