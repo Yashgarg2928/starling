@@ -52,6 +52,9 @@ pub struct Daemon {
     listeners: Mutex<HashMap<String, String>>,
     /// Last heartbeat from an open Claude Code session for each agent (the session is open).
     online: Mutex<HashMap<String, Instant>>,
+    /// Since when open chats have had the chance to check in: the daemon's start, or the
+    /// laptop waking from sleep. And the wake loop's last tick (unix ms), to notice a sleep.
+    settling: Mutex<(Instant, i64)>,
     /// Agents currently blocked in wait_for_message.
     waiting: Mutex<HashMap<String, usize>>,
     /// Agents with a spawned headless run in progress.
@@ -135,6 +138,7 @@ impl Daemon {
             relay_up: Default::default(),
             conns: Default::default(),
             last_seen: Default::default(),
+            settling: Mutex::new((Instant::now(), now_ms())),
             online: Default::default(),
             listeners: Default::default(),
             waiting: Default::default(),
@@ -837,6 +841,14 @@ impl Daemon {
         self.online.lock().unwrap().get(agent).map(|t| t.elapsed() < Duration::from_secs(90)).unwrap_or(false)
     }
 
+    /// Right after a start (an update, say) or a sleep nobody has checked in yet, so an open
+    /// chat looks closed. Waking its agent then would put a second copy of the chat to work
+    /// beside it. True while it's too early to tell; the message stays unread, and the sweep
+    /// wakes the agent later if its chat really is closed.
+    fn too_early_to_wake(&self) -> bool {
+        still_settling(&mut self.settling.lock().unwrap(), Instant::now(), now_ms())
+    }
+
     pub fn adjust_waiting(&self, agent: &str, delta: i64) {
         let mut w = self.waiting.lock().unwrap();
         let e = w.entry(agent.to_string()).or_insert(0);
@@ -1192,6 +1204,7 @@ impl Daemon {
                 // Unread messages for an agent whose chat has since closed (or that arrived
                 // while it still looked open): wake it now.
                 _ = sweep.tick() => {
+                    self.too_early_to_wake(); // keeps the last tick current
                     self.apply_ask_defaults().await;
                     let Ok(agents) = self.store.agents() else { continue };
                     for a in agents.iter().filter(|a| a.spawn.is_some()) {
@@ -1422,6 +1435,9 @@ impl Daemon {
         let Ok(Some(a)) = self.store.agent(agent) else { return };
         let Some(cmd) = a.spawn.clone() else { return };
         if self.paused.load(Ordering::SeqCst) || !self.should_wake(env) {
+            return;
+        }
+        if self.too_early_to_wake() {
             return;
         }
         // A running chat picks it up itself: it's listening (idle hook), or its Claude Code
@@ -2434,6 +2450,18 @@ fn with_account_switch(cmd: &str, err: &str) -> Option<String> {
     Some(format!("{} --allow-account-switch{}", &cmd[..i + 3], &cmd[i + 3..]))
 }
 
+/// Chats check in every 30 s: this leaves room for two.
+const SETTLE: Duration = Duration::from_secs(75);
+
+/// `s` = (settling since, last tick in unix ms). A gap between ticks means the laptop slept.
+fn still_settling(s: &mut (Instant, i64), now: Instant, now_ms: i64) -> bool {
+    if now_ms - s.1 > SETTLE.as_millis() as i64 {
+        s.0 = now;
+    }
+    s.1 = now_ms;
+    now.saturating_duration_since(s.0) < SETTLE
+}
+
 fn without_missing_session(cmd: &str, session: Option<&str>) -> String {
     if session.is_some_and(|s| !s.is_empty()) {
         cmd.to_string()
@@ -2583,6 +2611,25 @@ mod wake_tests {
         assert_eq!(super::with_account_switch(&super::with_account_switch(c, e).unwrap(), e), None);
         let u = r#"claude -p "$STARLING_PROMPT" --permission-mode default"#;
         assert_eq!(super::with_account_switch(u, e).as_deref(), Some(r#"claude -p --allow-account-switch "$STARLING_PROMPT" --permission-mode default"#));
+    }
+
+    #[test]
+    fn no_wakes_until_open_chats_could_check_in() {
+        use super::{Duration, Instant, still_settling};
+        let t = Instant::now();
+        let at = |s: u64| (t + Duration::from_secs(s), 1_000_000 + s as i64 * 1000);
+        let mut s = (t, 1_000_000);
+        let mut early = |sec: u64| still_settling(&mut s, at(sec).0, at(sec).1);
+        // After a start.
+        assert!(early(0) && early(30) && early(60));
+        assert!(!early(90) && !early(120));
+        // The laptop slept for an hour: settle again.
+        assert!(early(3720) && early(3750));
+        assert!(!early(3800));
+        // A clock that doesn't count sleep (macOS) still notices, by the time of day.
+        let mut s = (t, 1_000_000);
+        assert!(!still_settling(&mut s, t + Duration::from_secs(76), 1_000_000 + 60_000));
+        assert!(still_settling(&mut s, t + Duration::from_secs(77), 1_000_000 + 3_600_000));
     }
 
     #[test]
