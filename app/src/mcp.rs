@@ -289,6 +289,13 @@ fn tools() -> Value {
             "files": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of files to show in the card (audio, video, pictures, documents)."},
             "reply_to": {"type": "string", "description": "The message this follows up, if any."}},
           "required": ["to", "kind", "title"]}},
+        {"name": "ask_close", "description": "Close one of your own open asks, so it leaves the person's Needs you list. Either they answered it in a plain message instead of on the card: give answered_by (that message's id) and, for a pick, choice. Or it no longer applies: leave answered_by out and say why in note. The person is told. An approval can't be closed as answered, only withdrawn.",
+         "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "The ask's message id, or your own id for it"},
+            "answered_by": {"type": "string", "description": "The id of the person's message that answers it. Their words are copied from it."},
+            "choice": {"type": "string", "description": "The option they chose (its id), for a pick"},
+            "note": {"type": "string", "description": "Why it's withdrawn"}},
+          "required": ["id"]}},
         {"name": "asks", "description": "Look up asks to people and their answers: open ones, yours, by id (message id or your D- id), or by words. Each shows its state (open, answered, default applied, closed), the answer (decision, choice, verdict, their exact words, when) and questions they asked about it.",
          "inputSchema": {"type": "object", "properties": {
             "open": {"type": "boolean", "description": "Only unanswered ones"},
@@ -476,7 +483,7 @@ async fn call_tool(paths: &Paths, me: &Me, fixed: bool, name: &str, args: Value)
         "whoami" => pretty(&c.call("whoami", json!({})).await?),
         "list_agents" => pretty(&c.call("list_agents", json!({})).await?),
         "send" => pretty(&c.call("send", args).await?),
-        "ask" | "asks" | "queue_list" | "queue_add" | "queue_update" | "queue_start" => pretty(&c.call(name, args).await?),
+        "ask" | "asks" | "ask_close" | "queue_list" | "queue_add" | "queue_update" | "queue_start" => pretty(&c.call(name, args).await?),
         "end_thread" => pretty(&c.call("end_thread", args).await?),
         "history" | "search_history" | "read_message" => pretty(&c.call(name, args).await?),
         "describe_self" => pretty(&c.call("describe_self", args).await?),

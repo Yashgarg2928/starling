@@ -344,6 +344,9 @@ impl Daemon {
         if let Ok(list) = self.store.task_index() {
             self.broadcast(Frame::QueueIndex { list }).await;
         }
+        if let Ok(list) = self.store.studio_index() {
+            self.broadcast(Frame::StudioIndex { list }).await;
+        }
         if let Some((url, mesh, secret, updated_at)) = self.relay_config() {
             self.broadcast(Frame::Relay { url, mesh, secret, updated_at }).await;
         }
@@ -622,6 +625,11 @@ impl Daemon {
     /// Work queue tasks that just changed here.
     pub async fn push_tasks(&self, items: Vec<crate::queue::Task>) {
         self.broadcast(Frame::Queue { items }).await;
+    }
+
+    /// Studio map records that just changed here.
+    pub async fn push_studio(&self, items: Vec<crate::studio::Rec>) {
+        self.broadcast(Frame::Studio { items }).await;
     }
 
     /// Send every share key (hashes) to the other laptops.
@@ -949,10 +957,11 @@ impl Daemon {
             env.needs_you = true;
         }
         if let Some(a) = &answer {
-            if !is_human {
+            let by_agent = matches!(a.kind.as_str(), "reported" | "withdrawn"); // api.rs ask_close checks these
+            if by_agent == is_human {
                 bail!("only a person answers an ask");
             }
-            if !matches!(a.kind.as_str(), "answer" | "context" | "default" | "done") {
+            if !by_agent && !matches!(a.kind.as_str(), "answer" | "context" | "default" | "done") {
                 bail!("answer kind must be answer, context, default or done");
             }
             env.answer = Some(Box::new(a.clone()));
@@ -2090,6 +2099,26 @@ impl Daemon {
             Frame::Queue { items } => {
                 for t in items.iter().take(500) {
                     self.store.task_put(t).ok();
+                }
+            }
+            Frame::StudioIndex { list } => {
+                let batches = crate::studio::newer_than(&self.store, &list);
+                if !batches.is_empty() {
+                    let d = self.clone();
+                    let peer = from.id.clone();
+                    tokio::spawn(async move {
+                        for items in batches {
+                            let Ok(json) = serde_json::to_string(&Frame::Studio { items }) else { continue };
+                            if d.send_frame(&peer, &json).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+            Frame::Studio { items } => {
+                for r in items.iter().take(500) {
+                    self.store.studio_put(r).ok();
                 }
             }
             Frame::ShareKeys { keys } => {

@@ -428,6 +428,88 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
 .danger{color:var(--red)}
 .ticket{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s2);border-radius:10px;padding:10px;word-break:break-all;max-height:120px;overflow:auto}
 
+/* ---------- studio map: takes the whole window ---------- */
+#studio{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.stbar{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 14px;height:56px;border-bottom:1px solid var(--line)}
+.stbar h1{margin:0;font-size:17px;font-weight:700;white-space:nowrap}
+.stbar .ib{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--dim)}
+.stbar .ib:hover{background:var(--s2);color:var(--text)}
+.stbar .ib svg{width:20px;height:20px}
+.stfeed{color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.stfeed.old{color:var(--amber)}
+.stflt{display:flex;gap:6px;margin-left:auto}
+.stflt select{height:34px;max-width:150px;border-radius:9px;background:var(--s2);color:var(--dim);border:1px solid transparent;font:inherit;font-size:13px;padding:0 8px;outline:none}
+.stflt select.on{color:var(--text);border-color:var(--faint)}
+.stbody{flex:1;min-height:0;display:flex}
+#stMap{flex:1;min-width:0;position:relative;overflow:hidden;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#stMap.drag{cursor:grabbing}
+#stWorld{position:absolute;left:0;top:0;transform-origin:0 0}
+#stWorld svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+#stWorld path{fill:none;stroke:#465069;stroke-width:1.5;opacity:.38}
+#stWorld path.hi{stroke:var(--text);opacity:.9;stroke-width:2}
+#stWorld path.lo{opacity:.07}
+#stWorld path.p-done{stroke:var(--green);opacity:.9;stroke-width:2.5}
+#stWorld path.p-active{stroke:var(--blue);opacity:1;stroke-width:2.5}
+#stWorld path.p-blocked{stroke:var(--red);opacity:1;stroke-width:2.5}
+#stWorld path.p-next{stroke:var(--dim);opacity:.8;stroke-width:2;stroke-dasharray:5 5}
+.stzone{position:absolute;border-radius:14px;background:var(--s1);border-top:3px solid var(--zc)}
+.stzone>b{position:absolute;left:12px;top:9px;right:12px;font-size:13px;font-weight:700;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stteam{position:absolute;display:block;text-align:left;padding:8px 10px;border-radius:10px;background:var(--s2);border:1.5px solid transparent;overflow:hidden;cursor:pointer}
+.stteam:hover{background:var(--s3)}
+.stteam .n{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:650;line-height:18px}
+.stteam .n>span:first-child{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stteam .m{font-size:12px;line-height:17px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strun{color:var(--green);font-size:12px;font-weight:700;white-space:nowrap}
+.stteam .ch{display:flex;gap:4px;margin-top:5px}
+.stchip{flex:0 1 auto;min-width:0;height:20px;line-height:20px;padding:0 7px;border-radius:6px;background:rgba(90,167,255,.16);color:#a9cfff;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stchip.blocked{background:rgba(255,95,95,.16);color:#ffa3a3}
+.stchip.more{flex:0 0 auto;background:var(--s3);color:var(--dim)}
+.stteam.idle:not(.p) .n>span:first-child{color:var(--dim);font-weight:600}
+.stteam.off{opacity:.28}
+.stteam.sel{border-color:var(--text)}
+.stteam.p-done{border-color:var(--green)} .stteam.p-active{border-color:var(--blue);animation:stp 1.8s ease-in-out infinite}
+.stteam.p-blocked{border-color:var(--red)} .stteam.p-next{border:1.5px dashed var(--faint)}
+@keyframes stp{50%{box-shadow:0 0 0 5px rgba(90,167,255,.22)}}
+@media (prefers-reduced-motion:reduce){.stteam.p-active{animation:none}}
+.stzoom{position:absolute;right:14px;bottom:14px;display:flex;border-radius:10px;background:var(--s2);overflow:hidden}
+.stzoom button{height:36px;min-width:38px;padding:0 10px;font-weight:600;font-size:14px;color:var(--dim)}
+.stzoom button:hover{color:var(--text);background:var(--s3)}
+.stkey{position:absolute;left:14px;bottom:14px;display:flex;gap:14px;font-size:12px;color:var(--dim);background:var(--bg);padding:6px 10px;border-radius:8px;pointer-events:none}
+.stkey span,.ststate{display:inline-flex;align-items:center;gap:6px}
+.stkey i,.ststate i{width:9px;height:9px;border-radius:3px;display:block;background:var(--faint)}
+i.s-done{background:var(--green)!important} i.s-active{background:var(--blue)!important} i.s-blocked{background:var(--red)!important}
+i.s-next,i.s-skipped{background:none!important;border:1.5px solid var(--faint)}
+#stSide{flex:0 0 372px;border-left:1px solid var(--line);overflow-y:auto;padding:14px 16px 40px;overscroll-behavior:contain}
+#stSide h2{margin:2px 0 4px;font-size:18px;line-height:1.3;font-weight:700}
+#stSide h3{margin:20px 0 6px;font-size:12.5px;font-weight:700;color:var(--dim)}
+.strow{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:12px;background:var(--s1);margin-bottom:8px}
+button.strow:hover{background:var(--s2)}
+.strow .t{font-weight:650;font-size:14.5px;line-height:1.35}
+.strow .d{color:var(--dim);font-size:13px;margin-top:3px;overflow-wrap:anywhere}
+.stbarp{height:4px;border-radius:2px;background:var(--s3);margin-top:8px;overflow:hidden}
+.stbarp i{display:block;height:100%;background:var(--green)}
+#stSide .stwait{color:var(--amber)} #stSide .strej{color:var(--red)} #stSide .stok{color:var(--green)}
+.ststep{position:relative;padding:0 0 14px 24px;font-size:14px}
+.ststep:before{content:"";position:absolute;left:5px;top:16px;bottom:-3px;width:1.5px;background:var(--line)}
+.ststep:last-child:before{display:none}
+.ststep>i{position:absolute;left:0;top:5px;width:12px;height:12px;border-radius:4px;box-sizing:border-box}
+.ststep .t{font-weight:600;line-height:1.4}
+.ststep.next .t,.ststep.skipped .t{color:var(--dim);font-weight:500}
+.ststep .d{color:var(--dim);font-size:13px;overflow-wrap:anywhere}
+.stback{color:var(--dim);font-weight:600;font-size:13.5px;height:32px;margin:-4px 0 4px}
+.sttabs{display:none}
+@media (max-width:899px){
+  .stbar{gap:6px;padding:0 8px} .stbar .stfeed{flex:1}
+  .stflt{display:none} .stflt.open{display:grid;grid-template-columns:1fr 1fr;position:absolute;top:calc(56px + env(safe-area-inset-top));left:0;right:0;z-index:2;background:var(--s1);padding:10px 12px;margin:0}
+  .stflt select{max-width:none;height:42px;font-size:16px}
+  #stMap{display:none} #stSide{flex:1;border-left:0}
+  .sttabs{display:flex;gap:6px;margin-bottom:12px}
+  .sttabs button{flex:1;height:38px;border-radius:10px;background:var(--s1);color:var(--dim);font-weight:600;font-size:14px}
+  .sttabs button.on{background:var(--s3);color:var(--text)}
+}
+@media (min-width:900px){ .stbar .fl,#studioBtn{display:none} }
+#studioBtn{height:36px;padding:0 12px;border-radius:10px;background:var(--s1);font-weight:600;font-size:14px;color:var(--dim)}
+
 /* ---------- desktop ---------- */
 @media (min-width:900px){
   nav#tabs{display:none}
@@ -492,6 +574,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
     <button class="sidebtn" data-act="side" id="sideBtn" title="Hide side panels (Cmd+\)" aria-label="Hide side panels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
     <button class="me" data-act="account" id="meBtn"></button>
     <span class="grow"></span>
+    <button id="studioBtn" data-go="studio">Studio</button>
     <button class="stopbtn" id="stopBtn" data-act="stop"><i></i>Stop</button>
   </header>
   <div id="netbar" class="hidden"></div>
@@ -503,6 +586,7 @@ label.fl{display:block;font-size:13px;color:var(--dim);margin:12px 0 6px}
       <button class="nav" data-go="agents">Agents<span class="count unread hidden" data-badge="unread"></span></button>
       <button class="nav" data-go="activity">Activity</button>
       <button class="nav" data-go="queue">Queue</button>
+      <button class="nav" data-go="studio">Studio</button>
       <button class="nav" data-go="mind">Mind</button>
       <button class="nav hidden" data-go="setup" data-admin>Setup</button>
     </aside>
@@ -801,7 +885,7 @@ function onRoute(){
     const open = ()=> S ? shareComposeSheet(sh[1]) : setTimeout(open, 300); open(); return; }
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
-  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','queue','mind','setup'].includes(v)?v:'agents'}; }
+  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','queue','studio','mind','setup'].includes(v)?v:'agents'}; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
@@ -825,7 +909,7 @@ function render(){
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
   const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
   document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
-  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central' || route.v==='mind' || route.v==='queue');
+  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central' || route.v==='mind' || route.v==='queue' || route.v==='studio');
   document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
 
   // On wide screens chats live in the panes on the right (side by side); on phones a chat
@@ -835,7 +919,7 @@ function render(){
     if (route.v==='thread'){ const a = route.addr; route = {v: route.from||'agents'}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
     document.querySelector('main').classList.toggle('split', ui.panes.length > 1);
     mountView(v, route.v);
-    if (route.v !== 'setup' && route.v !== 'central' && route.v !== 'mind' && route.v !== 'queue') renderPanes(); // hidden then: don't mark anything seen
+    if (route.v !== 'setup' && route.v !== 'central' && route.v !== 'mind' && route.v !== 'queue' && route.v !== 'studio') renderPanes(); // hidden then: don't mark anything seen
   } else {
     if (route.v==='thread'){ if(mounted!=='t:'+route.addr){ mounted='t:'+route.addr; v.innerHTML=''; mountThread(v, route.addr); } updateThread(v, route.addr); }
     else mountView(v, route.v);
@@ -1131,7 +1215,7 @@ function askActs(el, m){
 // Answers you gave from cards, newest first (the last 3 days).
 function answeredRecently(){
   const since = Date.now() - 3*86400e3;
-  return msgs().filter(m => m.answer && m.answer.kind!=='context' && isMe(m.from) && m.created_at>since && M.get(m.answer.ask)?.ask)
+  return msgs().filter(m => m.answer && m.answer.kind!=='context' && isMe(isHuman(m.from) ? m.from : m.to) && m.created_at>since && M.get(m.answer.ask)?.ask)
     .filter((m,i,l)=>l.findIndex(x=>x.answer.ask===m.answer.ask)===i).slice().reverse();
 }
 UPDATE.needs = v => {
@@ -1161,7 +1245,7 @@ UPDATE.needs = v => {
   if (db._sig !== dsig){ db._sig = dsig;
     db.innerHTML = done.length ? `<button data-act="doneopen">${done.length} answered recently ${IC.chev}</button>` + (ui.doneOpen ? done.map(m=>{
       const q = M.get(m.answer.ask), a = q.ask, ans = m.answer;
-      const what = ans.kind==='default' ? 'Default applied' : ans.kind==='done' ? 'Closed' : (ans.choice ? 'Picked '+ans.choice : ({yes:'Yes', change:'Change', no:'No', done:'Done'}[ans.verdict] || 'Answered'));
+      const what = ans.kind==='default' ? 'Default applied' : ans.kind==='done' ? 'Closed' : ans.kind==='withdrawn' ? 'Withdrawn' : (ans.choice ? 'Picked '+ans.choice : ({yes:'Yes', change:'Change', no:'No', done:'Done'}[ans.verdict] || 'Answered'));
       return `<div class="orow" data-act="open" data-a="${esc(q.from)}"><b>${esc(what)}</b><span class="t">${esc(a.title)}${ans.text?` &middot; "${esc(ans.text)}"`:''}</span><span>${ago(m.created_at)}</span></div>`;
     }).join('') : '') : '';
   }
@@ -1481,6 +1565,208 @@ async function mdSendGo(btn){
 }
 
 // ---------- Queue: work waiting for agents, in priority order ----------
+// ============ studio map ============
+// Departments, teams, devices, agents and projects, all from data (studio.rs). Nothing about
+// the studio is written here: a new department or device shows up when it is in the feed.
+const SD = {d:null, sig:'', proj:'', team:'', tab:'projects', f:{type:'', dept:'', dev:'', st:''}, x:0, y:0, z:1, moved:false, lay:null, err:''};
+const STN = {done:'Done', active:'Working', blocked:'Blocked', next:'Next', skipped:'Skipped'};
+const STP = {active:'Active', paused:'Paused', done:'Done', cancelled:'Cancelled'};
+const STALE = 3*60000;
+const stBy = (l, id) => (SD.d?.[l]||[]).find(x=>x.id===id);
+const stOrd = l => [...l].sort((a,b)=>(a.order??999)-(b.order??999) || String(a.name).localeCompare(b.name));
+const stTeamName = id => stBy('teams', id)?.name || 'No team';
+const stPlur = (n, w) => n+' '+w+(n===1?'':'s');
+// What an agent is doing. Starling's own word wins for agents on the mesh; anything else has
+// to have reported in the last 3 minutes to count.
+function stAg(a){
+  if (a.address && a.live){ const s = a.live.status||'';
+    const k = /offline/.test(s) ? 'offline' : /^(active|working)/.test(s) ? 'running' : a.status==='blocked' ? 'blocked' : 'idle';
+    return {k, t:{offline:'Laptop offline', running:'Running', blocked:'Blocked', idle:'Idle'}[k], act:a.live.activity||a.activity||''}; }
+  if (a.status==='offline') return {k:'offline', t:'Not started', act:a.activity||''};
+  if (!a.seen_at || SD.d.now - a.seen_at > STALE) return {k:'stale', t:a.seen_at?'Not reporting since '+ago(a.seen_at).replace('now','just now'):'Not reporting', act:a.activity||''};
+  return {k:a.status, t:{running:'Running', idle:'Idle', blocked:'Blocked'}[a.status]||'Idle', act:a.activity||''};
+}
+const stRun = l => l.filter(a=>stAg(a).k==='running');
+const stStages = p => p.stages||[];
+const stLive = p => p.status==='active' || p.status==='paused';
+const stNow = p => stStages(p).filter(s=>s.state==='active'||s.state==='blocked');
+const stProg = p => { const l = stStages(p).filter(s=>s.state!=='skipped'); if (!l.length) return {n:0, of:0, pct:0};
+  const n = l.filter(s=>s.state==='done').length, part = l.reduce((a,s)=>a+(s.state==='done'?1:s.state==='active'?Math.min(1,Math.max(0,+s.progress>1?s.progress/100:+s.progress||0)):0),0);
+  return {n, of:l.length, pct:Math.round(part/l.length*100)}; };
+// A project's state on one team: the most urgent of its stages there.
+function stOn(p, team){ const l = stStages(p).filter(s=>s.team_id===team).map(s=>s.state); return ['blocked','active','next','done','skipped'].find(x=>l.includes(x)) || ''; }
+function stMatch(p){
+  const f = SD.f, ag = SD.d.agents.filter(a=>a.project_id===p.id);
+  if (f.type && p.type!==f.type) return false;
+  if (f.st==='waiting' ? !(p.waiting_on||[]).length : f.st==='blocked' ? !stStages(p).some(s=>s.state==='blocked') : f.st && p.status!==f.st) return false;
+  if (f.dept && !(stNow(p).some(s=>stBy('teams',s.team_id)?.dept_id===f.dept))) return false;
+  if (f.dev && !stRun(ag).some(a=>a.device_id===f.dev)) return false;
+  return true;
+}
+const stProjects = () => { const rank = {active:0, paused:1, done:2, cancelled:3};
+  return SD.d.projects.filter(stMatch).sort((a,b)=>rank[a.status]-rank[b.status] || (b.created_at||0)-(a.created_at||0)); };
+
+MOUNT.studio = v => {
+  const sel = k => `<select data-stf="${k}" aria-label="${{type:'Type',dept:'Department',dev:'Device',st:'Status'}[k]}"></select>`;
+  v.innerHTML = `<div id="studio"><div class="stbar">
+      <button class="ib" data-act="st-exit" aria-label="Back to Starling" title="Back to Starling"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 id="stName">Studio</h1><span class="stfeed" id="stFeed"></span><div class="stflt" id="stFlt">${['type','dept','dev','st'].map(sel).join('')}</div>
+      <button class="link fl" data-act="st-flt">Filter</button></div>
+    <div class="stbody"><div id="stMap"><div id="stWorld"></div>
+      <div class="stkey"><span><i class="s-done"></i>Done</span><span><i class="s-active"></i>Working</span><span><i class="s-blocked"></i>Blocked</span><span><i class="s-next"></i>Next</span></div>
+      <div class="stzoom"><button data-act="st-zoom" data-z="0.8" aria-label="Zoom out">-</button><button data-act="st-fit">Fit</button><button data-act="st-zoom" data-z="1.25" aria-label="Zoom in">+</button></div></div>
+    <div id="stSide"></div></div></div>`;
+  $('stFlt').addEventListener('change', e=>{ SD.f[e.target.dataset.stf] = e.target.value; stRender(); });
+  stPan($('stMap'));
+  SD.sig = ''; SD.lay = null; SD.moved = false;
+  if (SD.d) stRender(); stLoad();
+};
+UPDATE.studio = () => {};
+setInterval(()=>{ if (!document.hidden && route.v==='studio') stLoad(true); }, 5000);
+async function stLoad(quiet){
+  try{ const d = await api(BASE+'/api/studio'); SD.d = d; SD.err = ''; if (route.v==='studio' && $('studio')) stRender(); }
+  catch(e){ SD.err = e.message; if ($('stFeed')){ $('stFeed').textContent = 'Not updating: '+e.message; $('stFeed').classList.add('old'); } if (!quiet) toast(e.message); }
+}
+function stRender(){
+  const d = SD.d, box = $('stWorld'); if (!d || !box) return;
+  if (SD.proj && !stBy('projects', SD.proj)) SD.proj = '';
+  if (SD.team && !stBy('teams', SD.team)) SD.team = '';
+  const old = d.feed && d.now-d.feed.at > STALE, run = stRun(d.agents).length;
+  $('stFeed').textContent = !d.feed ? '' : old ? `Last update ${ago(d.feed.at)} ago from ${d.feed.device}` : `${stPlur(run,'agent')} running`;
+  $('stFeed').classList.toggle('old', !!old); $('stName').textContent = d.feed?.name || 'Studio';
+  const opts = {type:['All types', d.project_types], dept:['All departments', stOrd(d.departments)], dev:['All devices', d.devices],
+    st:['Any status', [...Object.entries(STP).map(([id,name])=>({id,name})), {id:'waiting',name:'Waiting on someone'}, {id:'blocked',name:'Has a blocked step'}]]};
+  for (const s of $('stFlt').children){ const [all, l] = opts[s.dataset.stf], k = s.dataset.stf;
+    if (SD.f[k] && !l.some(x=>x.id===SD.f[k])) SD.f[k] = '';
+    const h = `<option value="">${all}</option>`+l.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+    if (s._h!==h){ s._h = h; s.innerHTML = h; } s.value = SD.f[k]; s.classList.toggle('on', !!SD.f[k]); }
+  if (!d.teams.length){ $('stMap').querySelector('.stkey').classList.add('hidden'); box.innerHTML = '';
+    $('stSide').innerHTML = '<div class="empty">No studio data yet. It appears here once a laptop runs starling studio push.</div>'; return; }
+  $('stMap').querySelector('.stkey').classList.remove('hidden');
+  stDraw(); stSide();
+}
+
+// ---- the map ----
+const SW = 236, SG = 64, SP = 10, SH = 34; // team width, gap between columns, zone padding, zone title
+// Departments fill columns top to bottom in their order; the column height is the one that
+// lets the whole map show biggest in the window.
+function stLayout(chips){
+  const d = SD.d, w = $('stMap').clientWidth||1000, h = $('stMap').clientHeight||700;
+  const zones = stOrd(d.departments).map(z=>{ let y = SH; const teams = stOrd(d.teams.filter(t=>t.dept_id===z.id)).map(t=>{ const r = {id:t.id, y, h:chips.has(t.id)?78:53}; y += r.h+8; return r; });
+    return {z, teams, h:y+SP-8}; }).filter(z=>z.teams.length);
+  let best = null;
+  const tall = Math.max(...zones.map(z=>z.h)), all = zones.reduce((a,z)=>a+z.h+16,0);
+  for (let H = tall; H <= Math.max(all, tall); H += 40){
+    let col = 0, y = 0, mh = 0; const at = [];
+    for (const z of zones){ if (y && y+z.h > H){ col++; y = 0; } at.push([col, y]); y += z.h+16; mh = Math.max(mh, y-16); }
+    const W = (col+1)*(SW+2*SP+SG)-SG, s = Math.min((w-40)/W, (h-90)/mh);
+    if (!best || s > best.s) best = {s, W, H:mh, at};
+  }
+  const pos = {}, zs = zones.map((z,i)=>{ const x = best.at[i][0]*(SW+2*SP+SG), y = best.at[i][1];
+    z.teams.forEach(t=>pos[t.id] = {x:x+SP, y:y+t.y, h:t.h, c:best.at[i][0]}); return {z:z.z, x, y, h:z.h}; });
+  return {pos, zs, W:best.W, H:best.H};
+}
+function stLine(a, b){
+  const y1 = a.y+a.h/2, y2 = b.y+b.h/2;
+  if (a.c===b.c){ const x = a.x+SW, k = 18+Math.min(34, Math.abs(y2-y1)/9); return `M${x} ${y1}C${x+k} ${y1} ${x+k} ${y2} ${x+3} ${y2}`; }
+  const r = b.c>a.c, x1 = r?a.x+SW:a.x, x2 = r?b.x-3:b.x+SW+3, k = Math.max(40, Math.abs(x2-x1)*.45)*(r?1:-1);
+  return `M${x1} ${y1}C${x1+k} ${y1} ${x2-k} ${y2} ${x2} ${y2}`;
+}
+function stDraw(){
+  const d = SD.d, P = SD.proj && stBy('projects', SD.proj), shown = d.projects.filter(p=>stLive(p) && stMatch(p));
+  const on = {}; for (const p of shown) for (const s of stNow(p)) if (s.team_id) ((on[s.team_id] ||= new Map()).get(p.id)?.k==='blocked') || on[s.team_id].set(p.id, {p, k:s.state});
+  const L = stLayout(new Set(Object.keys(on)));
+  const lines = [];
+  const add = (a, b, cls) => { if (a!==b && L.pos[a] && L.pos[b]) lines.push(`<path class="${cls}" d="${stLine(L.pos[a], L.pos[b])}" marker-end="url(#stA${cls?'-'+cls.replace('p-',''):''})"/>`); };
+  if (P){ const seen = new Map(), by = Object.fromEntries(stStages(P).map(s=>[s.id,s])), rk = ['done','next','active','blocked'];
+    for (const s of stStages(P)) for (const a of s.after||[]){ const f = by[a]; if (!f || s.state==='skipped') continue; const k = f.team_id+'\n'+s.team_id; if (!seen.has(k) || rk.indexOf(s.state)>rk.indexOf(seen.get(k))) seen.set(k, s.state); }
+    for (const [k, st] of seen) add(...k.split('\n'), 'p-'+st);
+  } else for (const t of d.teams) for (const e of t.edges_to||[]) add(t.id, e, SD.team ? (t.id===SD.team||e===SD.team ? 'hi' : 'lo') : '');
+  const mk = (n, c) => `<marker id="stA${n?'-'+n:''}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="${n&&n!=='lo'?5:6}" markerHeight="${n&&n!=='lo'?5:6}" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:${c};stroke:none;opacity:1"/></marker>`;
+  const defs = '<defs>'+mk('','#465069')+mk('lo','#465069')+mk('hi','var(--text)')+mk('done','var(--green)')+mk('active','var(--blue)')+mk('blocked','var(--red)')+mk('next','var(--dim)')+'</defs>';
+  const near = SD.team && new Set([SD.team, ...(stBy('teams',SD.team).edges_to||[]), ...d.teams.filter(t=>(t.edges_to||[]).includes(SD.team)).map(t=>t.id)]);
+  const filtered = Object.values(SD.f).some(Boolean);
+  const team = t => { const q = L.pos[t.id]; if (!q) return '';
+    const ag = d.agents.filter(a=>a.team_id===t.id && (!SD.f.dev || a.device_id===SD.f.dev)), here = P ? d.agents.filter(a=>a.project_id===P.id && stStages(P).find(s=>s.id===a.stage_id)?.team_id===t.id) : ag, run = stRun(here);
+    const st = P ? stOn(P, t.id) : '', dev = [...new Set((run.length?run:here).map(a=>stBy('devices',a.device_id)?.name).filter(Boolean))];
+    const lead = stBy('agents', t.lead)?.name || t.lead || '', mine = P ? stStages(P).filter(s=>s.team_id===t.id) : [];
+    const sub = P && st ? `${mine.filter(s=>s.state==='done').length} of ${stPlur(mine.length,'step')} done` : [lead, ...dev.map(stShort)].filter(Boolean).join(' · ');
+    const ch = [...(on[t.id]?.values()||[])], dim = P ? !st : near ? !near.has(t.id) : filtered && !(ch.length || (SD.f.dev && ag.length) || SD.f.dept===t.dept_id);
+    return `<button class="stteam${run.length||ch.length?'':' idle'}${dim?' off':''}${st&&st!=='skipped'?' p p-'+st:''}${SD.team===t.id?' sel':''}" data-act="st-team" data-id="${esc(t.id)}" title="${esc(t.name)}" style="left:${q.x}px;top:${q.y}px;width:${SW}px;height:${q.h}px">
+      <span class="n"><span>${esc(stShort(t.name))}</span>${run.length?`<span class="strun">${run.length} running</span>`:''}</span><span class="m" style="display:block">${esc(sub)||'&nbsp;'}</span>
+      ${P?`<span class="ch">${mine.filter(s=>s.state==='active'||s.state==='blocked').slice(0,1).map(s=>`<span class="stchip ${s.state}">${esc(s.name||s.id)}</span>`).join('')}</span>`:ch.length?`<span class="ch">${ch.slice(0,ch.length>2?1:2).map(c=>`<span class="stchip ${c.k}" data-act="st-proj" data-id="${esc(c.p.id)}">${esc(c.p.title)}</span>`).join('')}${ch.length>2?`<span class="stchip more">+${ch.length-1}</span>`:''}</span>`:''}</button>`; };
+  const color = c => /^#[0-9a-f]{3,8}$/i.test(c||'') ? c : 'var(--faint)';
+  const h = `<svg width="${L.W}" height="${L.H}">${defs}</svg>`+L.zs.map(z=>`<div class="stzone" style="--zc:${color(z.z.color)};left:${z.x}px;top:${z.y}px;width:${SW+2*SP}px;height:${z.h}px"><b title="${esc(z.z.name)}">${esc(z.z.name)}</b></div>`).join('')
+    + `<svg width="${L.W}" height="${L.H}">${lines.join('')}</svg>` + d.teams.map(team).join('');
+  if (h!==SD.sig){ SD.sig = h; $('stWorld').innerHTML = h; }
+  const k = L.W+'x'+L.H; if (SD.lay?.k!==k){ SD.lay = {k, W:L.W, H:L.H}; if (!SD.moved) stFit(); }
+}
+const stShort = n => String(n).replace(/\s*\(.*\)/,'') || n;
+function stApply(){ $('stWorld').style.transform = `translate(${SD.x}px,${SD.y}px) scale(${SD.z})`; }
+function stFit(){ const m = $('stMap'), L = SD.lay; if (!L || !m.clientWidth) return; SD.moved = false;
+  SD.z = Math.min(1.25, (m.clientWidth-40)/L.W, (m.clientHeight-90)/L.H); SD.x = (m.clientWidth-L.W*SD.z)/2; SD.y = Math.max(20, (m.clientHeight-50-L.H*SD.z)/2); stApply(); }
+function stZoom(f, cx, cy){ const m = $('stMap'); cx ??= m.clientWidth/2; cy ??= m.clientHeight/2; const z = Math.min(2.5, Math.max(.25, SD.z*f)); f = z/SD.z;
+  SD.x = cx-(cx-SD.x)*f; SD.y = cy-(cy-SD.y)*f; SD.z = z; SD.moved = true; stApply(); }
+function stPan(m){
+  let p = null;
+  m.addEventListener('wheel', e=>{ e.preventDefault(); const r = m.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) stZoom(Math.exp(-e.deltaY*.01), e.clientX-r.left, e.clientY-r.top); else { SD.x -= e.deltaX; SD.y -= e.deltaY; SD.moved = true; stApply(); } }, {passive:false});
+  m.addEventListener('pointerdown', e=>{ if (e.button===0 && !e.target.closest('.stzoom')) p = {x:e.clientX, y:e.clientY, X:SD.x, Y:SD.y, on:false}; });
+  m.addEventListener('pointermove', e=>{ if (!p) return; const dx = e.clientX-p.x, dy = e.clientY-p.y;
+    if (!p.on && Math.hypot(dx,dy)>5){ p.on = true; m.classList.add('drag'); m.setPointerCapture(e.pointerId); }
+    if (p.on){ SD.x = p.X+dx; SD.y = p.Y+dy; SD.moved = true; stApply(); } });
+  const end = () => { if (p?.on) m._drag = Date.now(); p = null; m.classList.remove('drag'); };
+  m.addEventListener('pointerup', end); m.addEventListener('pointercancel', end);
+  m.addEventListener('click', e=>{ if (Date.now()-(m._drag||0)<200){ e.stopPropagation(); return; } if (!e.target.closest('button') && (SD.proj||SD.team)) stPick('',''); }, true);
+}
+
+// ---- the panel beside it ----
+function stPick(proj, team){ SD.proj = proj; SD.team = team; stRender(); $('stSide').scrollTop = 0; }
+function stAgent(a){ const s = stAg(a), dev = stBy('devices', a.device_id)?.name;
+  return `<div class="strow"><div class="t">${esc(a.name)} <span class="sub ${s.k==='running'?'stok':s.k==='blocked'?'strej':''}">${esc(s.t)}</span></div>
+    <div class="d">${esc([a.kind, dev&&stShort(dev), a.account].filter(Boolean).join(' · '))}</div>${s.act?`<div class="d">${esc(s.act)}</div>`:''}</div>`; }
+function stCard(p){ const g = stProg(p), now = stNow(p), n = stRun(SD.d.agents.filter(a=>a.project_id===p.id)).length, w = p.waiting_on||[];
+  return `<button class="strow" data-act="st-proj" data-id="${esc(p.id)}"><div class="t">${esc(p.title)}</div>
+    <div class="d">${esc([stBy('project_types',p.type)?.name, p.status!=='active'&&STP[p.status], g.of&&`${g.n} of ${g.of} steps`, n&&n+' running'].filter(Boolean).join(' · '))}</div>
+    ${now.length?`<div class="d">${esc((now.every(s=>s.state==='blocked')?'Blocked at ':'Now in ')+[...new Set(now.map(s=>stTeamName(s.team_id)))].join(', '))}</div>`:''}
+    ${w.length?`<div class="d stwait">Waiting on ${esc([...new Set(w.map(x=>title(x.who||'someone')))].join(', '))}</div>`:''}<div class="stbarp"><i style="width:${g.pct}%"></i></div></button>`; }
+function stWhen(s){ const t = x => new Date(x).toLocaleString([], {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}), ok = x => x && x < SD.d.now+300000;
+  if (s.state==='done') return ok(s.ended_at) ? 'Finished '+t(s.ended_at) : ''; return ok(s.started_at) && s.state!=='next' ? 'Started '+t(s.started_at) : ''; }
+function stSide(){
+  const d = SD.d, box = $('stSide'); let h;
+  const back = '<button class="stback" data-act="st-clear">All projects</button>';
+  if (SD.proj){ const p = stBy('projects', SD.proj), g = stProg(p), ag = d.agents.filter(a=>a.project_id===p.id), run = stRun(ag), w = p.waiting_on||[];
+    const teams = {}; for (const a of run){ const t = stStages(p).find(s=>s.id===a.stage_id)?.team_id || a.team_id; (teams[t] ||= []).push(a); }
+    const client = p.client && (stBy('agents', p.client)?.name || p.client), links = (p.links||[]).filter(l=>l.url||l.path);
+    h = back+`<h2>${esc(p.title)}</h2><div class="sub">${esc([stBy('project_types',p.type)?.name, STP[p.status], client&&'for '+client, p.owner&&'owner '+(stBy('agents',p.owner)?.name||p.owner)].filter(Boolean).join(' · '))}</div>
+      <div class="stbarp"><i style="width:${g.pct}%"></i></div><div class="sub" style="margin-top:5px">${g.n} of ${g.of} steps done</div>
+      ${w.length?'<h3>Waiting on</h3>'+w.map(x=>`<div class="strow"><div class="t stwait">${esc(title(x.who||'Someone'))}</div><div class="d">${esc(x.what)}${x.since?` (${ago(x.since)})`:''}</div></div>`).join(''):''}
+      <h3>Running now</h3>${run.length?Object.entries(teams).map(([t,l])=>`<div class="strow"><div class="t">${esc(stTeamName(t))} <span class="sub stok">${l.length} running</span></div>${l.map(a=>`<div class="d">${esc([a.name, stShort(stBy('devices',a.device_id)?.name||''), a.account].filter(Boolean).join(' · '))}${stAg(a).act?'<br>'+esc(stAg(a).act):''}</div>`).join('')}</div>`).join(''):`<div class="sub">No agent is working on this right now.</div>`}
+      <h3>Steps</h3>${stStages(p).map(s=>`<div class="ststep ${s.state}"><i class="s-${s.state}"></i><div class="t">${esc(s.name||s.id)}</div>
+        <div class="d">${esc([STN[s.state], stTeamName(s.team_id), stWhen(s), s.state==='active'&&s.progress!=null&&(Math.round(s.progress>1?s.progress:s.progress*100)+'%')].filter(Boolean).join(' · '))}</div>${s.note?`<div class="d">${esc(s.note)}</div>`:''}
+        ${(s.verdicts||[]).map(v=>`<div class="d"><span class="${v.result==='pass'?'stok':'strej'}">${v.result==='pass'?'Passed':'Failed'}</span> by ${esc(v.by||'critic')}${v.note?': '+esc(v.note):''}</div>`).join('')}</div>`).join('')}
+      ${links.length?'<h3>Files and links</h3>'+links.map(l=>/^https?:\/\//.test(l.url||'')?`<a class="strow" href="${esc(l.url)}" target="_blank" rel="noopener"><div class="t">${esc(l.label||l.url)}</div></a>`:`<div class="strow"><div class="t">${esc(l.label||'File')}</div><div class="d">${esc(l.path||l.url)}</div></div>`).join(''):''}`;
+  } else if (SD.team){ const t = stBy('teams', SD.team), ag = d.agents.filter(a=>a.team_id===t.id), ps = d.projects.filter(p=>stLive(p) && stNow(p).some(s=>s.team_id===t.id));
+    const nx = d.projects.filter(p=>stLive(p) && !ps.includes(p) && stOn(p,t.id)==='next'), names = l => l.map(x=>esc(stTeamName(x))).join(', ');
+    const from = d.teams.filter(x=>(x.edges_to||[]).includes(t.id)).map(x=>x.id), lead = stBy('agents', t.lead);
+    h = back+`<h2>${esc(t.name)}</h2><div class="sub">${esc([stBy('departments',t.dept_id)?.name, (lead?.name||t.lead)&&'lead '+(lead?.name||t.lead)].filter(Boolean).join(' · '))}</div>
+      <h3>Agents</h3>${ag.map(stAgent).join('')||`<div class="sub">${lead?`Nobody of its own right now. ${esc(lead.name)} leads it from ${esc(stTeamName(lead.team_id))}.`:'No agents here right now.'}</div>`}
+      <h3>Working on</h3>${ps.map(stCard).join('')||'<div class="sub">Nothing right now.</div>'}
+      ${nx.length?'<h3>Coming up</h3>'+nx.map(stCard).join(''):''}
+      ${from.length?`<h3>Gets work from</h3><div class="sub">${names(from)}</div>`:''}${(t.edges_to||[]).length?`<h3>Hands work to</h3><div class="sub">${names(t.edges_to)}</div>`:''}`;
+  } else {
+    const ps = stProjects(), tabs = `<div class="sttabs">${[['projects','Projects'],['teams','Teams']].map(([k,n])=>`<button class="${SD.tab===k?'on':''}" data-act="st-tab" data-v="${k}">${n}</button>`).join('')}</div>`;
+    if (SD.tab==='teams' && !wide()) h = tabs+stOrd(d.departments).filter(z=>!SD.f.dept||z.id===SD.f.dept).map(z=>`<h3>${esc(z.name)}</h3>`+stOrd(d.teams.filter(t=>t.dept_id===z.id)).map(t=>{ const r = stRun(d.agents.filter(a=>a.team_id===t.id)).length, n = d.projects.filter(p=>stLive(p)&&stNow(p).some(s=>s.team_id===t.id)).length;
+      return `<button class="strow" data-act="st-team" data-id="${esc(t.id)}"><div class="t">${esc(t.name)}</div><div class="d">${r||n?[r&&`<span class="stok">${r} running</span>`, n&&stPlur(n,'project')].filter(Boolean).join(' · '):'Idle'}</div></button>`; }).join('')).join('');
+    else { const sec = (n, l) => l.length ? `<h3>${n}</h3>`+l.map(stCard).join('') : '';
+      h = tabs+(ps.length ? sec('Projects', ps.filter(stLive))+sec('Finished', ps.filter(p=>!stLive(p))) : `<div class="empty">${d.projects.length?'No project matches these filters.':'No projects yet.'}</div>`);
+      const dv = d.devices.map(x=>[x, stRun(d.agents.filter(a=>a.device_id===x.id)).length]);
+      h += '<h3>Devices</h3>'+dv.map(([x,n])=>`<div class="strow"><div class="t">${esc(x.name)}</div><div class="d">${n?`<span class="stok">${stPlur(n,'agent')} running</span>`:'Nothing running'}${x.gpu?' · '+esc(x.gpu):''}</div></div>`).join(''); }
+  }
+  if (box._h!==h){ const y = box.scrollTop; box._h = h; box.innerHTML = h; box.scrollTop = y; }
+}
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && route.v==='studio' && $('sheet').classList.contains('hidden')){ if (SD.proj||SD.team) stPick('',''); else go('agents'); } });
+
 const QU = {tasks:null, who:'', open:new Set(), t:null, doneOpen:false, busy:false};
 const QP = ['urgent','high','normal','low'];
 const QST = {queued:'Waiting', started:'Sent, not begun', working:'Working', blocked:'Blocked', done:'Done', cancelled:'Cancelled'};
@@ -2165,6 +2451,14 @@ document.addEventListener('click', async e=>{
     case 'md-f': { const k = el.dataset.k; if (!k) MD.f = {}; else if (MD.f[k]===el.dataset.v) delete MD.f[k]; else MD.f[k] = el.dataset.v; mdLoad(); break; }
     case 'qu-add': quSheet(); break;
     case 'qu-save': quSave(el); break;
+    case 'st-exit': go('agents'); break;
+    case 'st-proj': stPick(id, ''); break;
+    case 'st-team': stPick('', id===SD.team?'':id); break;
+    case 'st-clear': stPick('', ''); break;
+    case 'st-tab': SD.tab = el.dataset.v; stRender(); break;
+    case 'st-flt': $('stFlt').classList.toggle('open'); break;
+    case 'st-fit': stFit(); break;
+    case 'st-zoom': stZoom(+el.dataset.z); break;
     case 'qu-who': QU.who = el.dataset.v; quRender(); break;
     case 'qu-done': QU.doneOpen = !QU.doneOpen; quRender(); break;
     case 'qu-open': QU.open.has(id) ? QU.open.delete(id) : QU.open.add(id); quRender(); break;

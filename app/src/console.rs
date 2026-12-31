@@ -80,6 +80,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/share-keys", post(share_keys))
         .route("/api/mind", get(mind_get).post(mind_post))
         .route("/api/queue", post(queue_post))
+        .route("/api/studio", get(studio_get))
         .route("/api/mind/file", get(mind_file))
         // Without the service worker (not installed yet) a share lands here: just open the app.
         .route("/share-target", post(|| async { (StatusCode::SEE_OTHER, [(header::LOCATION, "./")]) }))
@@ -1178,6 +1179,12 @@ async fn queue_post(State(d): State<Arc<Daemon>>, method: Method, headers: Heade
         return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
     }
     Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
+}
+
+/// The studio map (read only here: it is fed by `starling studio push`).
+async fn studio_get(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap) -> ApiResult {
+    check(&d, &method, &headers)?;
+    Ok(Json(crate::studio::get(&d).map_err(err)?))
 }
 
 /// One card in full, or a change: {method: mind_get|mind_add|mind_update|mind_attach|mind_rm, params}.

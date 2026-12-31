@@ -409,6 +409,45 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             d.human_read(&[id]).await.ok();
             json!({"id": sent.env.id, "status": status_of(&sent)})
         }
+        // The agent that asked closes its own ask: the person answered in a message, or it no longer applies.
+        "ask_close" => {
+            if is_human {
+                bail!("only the agent that asked closes its ask this way");
+            }
+            let id = s(p, "id").filter(|x| !x.is_empty()).ok_or_else(|| anyhow!("which ask? (its message id, or your own id for it)"))?;
+            let mine = d.store.asks(false, Some(&my_addr), None, 5000)?;
+            let m = mine
+                .into_iter()
+                .find(|m| m.env.id == id || m.env.ask.as_ref().is_some_and(|a| !a.ref_id.is_empty() && a.ref_id.eq_ignore_ascii_case(&id)))
+                .ok_or_else(|| anyhow!("no ask {id} of yours"))?;
+            if m.resolved {
+                bail!("that ask is already closed");
+            }
+            let ask = m.env.ask.as_deref().cloned().unwrap_or_default();
+            let note = s(p, "note").unwrap_or_default();
+            let (a, body) = match s(p, "answered_by").filter(|x| !x.is_empty()) {
+                Some(mid) => {
+                    let w = d.store.get_msg(&mid)?.ok_or_else(|| anyhow!("no message {mid}"))?;
+                    crate::asks::check_reported(&m.env, &w.env)?;
+                    let choice = s(p, "choice").unwrap_or_default();
+                    if !choice.is_empty() && ask.option(&choice).is_none() {
+                        bail!("no option {choice:?}");
+                    }
+                    let a = crate::asks::Answer { ask: m.env.id.clone(), kind: "reported".into(), choice, text: w.env.body.trim().chars().take(4000).collect(), ..Default::default() };
+                    let body = format!("Closed \"{}\": you answered it in a message. Taken as: {}", ask.title, ask.decision(&a));
+                    (a, body)
+                }
+                None => {
+                    if note.is_empty() {
+                        bail!("give answered_by (the id of the person's message that answers it), or a note saying why you're withdrawing it");
+                    }
+                    let a = crate::asks::Answer { ask: m.env.id.clone(), kind: "withdrawn".into(), text: note.clone(), ..Default::default() };
+                    (a, format!("Withdrew \"{}\": {note}", ask.title))
+                }
+            };
+            let sent = d.send_ex(&who, false, &m.env.to, &body, Some(m.env.id.clone()), vec![], crate::daemon::SendFlags { answer: Some(a.clone()), ..Default::default() }).await?;
+            json!({"closed": m.env.id, "decision": ask.decision(&a), "told": sent.env.to})
+        }
         "history" | "search_history" | "read_message" => central_history(d, caller, &my_addr, method, p)?,
         // ---------- Starling Mind: the library of saved reels, posts, links and files ----------
         "mind_search" | "mind_get" | "mind_add" | "mind_update" | "mind_attach" | "mind_rm" | "mind_facets" => {
@@ -446,6 +485,9 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let by = if is_human { from.clone() } else { my_addr.clone() };
             Box::pin(crate::queue::call(d, method, &by, &from, is_human, p)).await?
         }
+        // ---------- The studio map (studio.rs) ----------
+        "studio_push" => crate::studio::push(d, p).await?,
+        "studio_get" => crate::studio::get(d)?,
         // ---------- share keys: sending from other apps' Share menus (an Apple Shortcut) ----------
         "share_keys" => {
             let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can see share keys"))?);

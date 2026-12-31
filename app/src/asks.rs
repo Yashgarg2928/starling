@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 
 use anyhow::{Result, bail};
 
+use crate::proto::split_addr;
+
 pub const KINDS: &[(&str, &str)] = &[
     ("review", "look at or listen to something and say yes or what to change"),
     ("pick", "choose one of the options"),
@@ -96,7 +98,9 @@ pub struct Answer {
     /// The ask's message id.
     pub ask: String,
     /// answer (closes the card), context (a question about it; the card stays open),
-    /// default (no answer by the deadline: the default applied) or done (marked done, no answer).
+    /// default (no answer by the deadline: the default applied), done (marked done, no answer),
+    /// or, sent by the agent that asked: reported (the person answered in a chat message, whose
+    /// words these are) or withdrawn (it no longer needs an answer).
     #[serde(default)]
     pub kind: String,
     /// The option picked (its id).
@@ -228,6 +232,7 @@ impl Ask {
         match (a.kind.as_str(), self.kind.as_str()) {
             ("default", _) => format!("no answer by the deadline: default applied ({})", self.default),
             ("done", _) => "marked done".into(),
+            ("withdrawn", _) => "withdrawn by the agent".into(),
             (_, "pick") => opt.map(|o| format!("picked {o}")).unwrap_or_else(|| "answered (see words)".into()),
             (_, "do") => if a.verdict == "done" { "done".into() } else { "answered (see words)".into() },
             (_, "info") => "answered (see words)".into(),
@@ -328,12 +333,38 @@ pub fn answer_body(ask: &Ask, ask_id: &str, a: &Answer, by: &str, at: i64, signe
     }
 }
 
+/// Whether `msg` can be the person's answer to `ask`: their own message, to the agent that
+/// asked, sent after the ask. An approval is only ever answered on its card.
+pub fn check_reported(ask: &crate::proto::Envelope, msg: &crate::proto::Envelope) -> Result<()> {
+    if ask.ask.as_ref().is_some_and(|a| a.kind == "approve") {
+        bail!("an approval has to be answered on its card. Leave it open, or withdraw it if it no longer applies");
+    }
+    let (person, to) = (split_addr(&ask.to).0, split_addr(&msg.from).0);
+    if msg.trust != "human" || (person != to && person != "me") {
+        bail!("message {} isn't from {person}", msg.id);
+    }
+    if msg.to != ask.from {
+        bail!("message {} wasn't sent to you", msg.id);
+    }
+    if msg.created_at <= ask.created_at {
+        bail!("message {} is older than the ask", msg.id);
+    }
+    if msg.body.trim().is_empty() {
+        bail!("message {} has no words in it", msg.id);
+    }
+    Ok(())
+}
+
 /// An ask and its state, for the `asks` lookup.
 pub fn summary(m: &crate::store::StoredMsg, answers: &[&crate::store::StoredMsg]) -> Value {
     let Some(ask) = &m.env.ask else { return Value::Null };
     let last = answers.iter().filter(|x| x.env.answer.as_ref().is_some_and(|a| a.kind != "context")).last();
     let state = if let Some(a) = last.and_then(|x| x.env.answer.as_ref()) {
-        if a.kind == "default" { "default applied" } else { "answered" }
+        match a.kind.as_str() {
+            "default" => "default applied",
+            "withdrawn" => "withdrawn",
+            _ => "answered",
+        }
     } else if m.resolved {
         "closed"
     } else {
@@ -346,7 +377,7 @@ pub fn summary(m: &crate::store::StoredMsg, answers: &[&crate::store::StoredMsg]
         "deadline": ask.deadline.map(when), "default": ask.default,
         "answer": last.map(|x| {
             let a = x.env.answer.clone().unwrap_or_default();
-            json!({"decision": ask.decision(&a), "choice": a.choice, "verdict": a.verdict, "words": a.text, "by": x.env.from, "at": when(x.env.created_at), "msg_id": x.env.id})
+            json!({"decision": ask.decision(&a), "choice": a.choice, "verdict": a.verdict, "words": a.text, "by": if a.kind == "reported" { format!("{} (in a message, reported by {})", split_addr(&m.env.to).0, x.env.from) } else { x.env.from.clone() }, "at": when(x.env.created_at), "msg_id": x.env.id})
         }),
         "questions": answers.iter().filter(|x| x.env.answer.as_ref().is_some_and(|a| a.kind == "context")).map(|x| json!({"q": x.env.answer.as_ref().map(|a| a.text.clone()), "msg_id": x.env.id})).collect::<Vec<_>>(),
     })
@@ -410,5 +441,18 @@ mod tests {
         assert_eq!(parse_deadline("in 30m", 0).unwrap(), 1_800_000);
         assert_eq!(parse_deadline("2026-12-27T18:00:00+05:30", 0).unwrap(), parse_deadline("2026-12-27 12:30", 0).unwrap());
         assert!(parse_deadline("tomorrow-ish", 0).is_err());
+    }
+
+    #[test]
+    fn an_agent_can_only_report_a_real_answer() {
+        let env = |v: Value| -> crate::proto::Envelope { serde_json::from_value(v).unwrap() };
+        let q = |kind: &str| env(json!({"v": 1, "id": "Q", "from": "bot@win", "to": "yash@mac", "body": "", "trust": "agent", "created_at": 10, "ask": {"kind": kind, "title": "T"}}));
+        let a = |from: &str, to: &str, trust: &str, at: i64| env(json!({"v": 1, "id": "A", "from": from, "to": to, "body": "the first", "trust": trust, "created_at": at}));
+        assert!(check_reported(&q("pick"), &a("yash@mac", "bot@win", "human", 11)).is_ok());
+        assert!(check_reported(&q("approve"), &a("yash@mac", "bot@win", "human", 11)).is_err());
+        assert!(check_reported(&q("pick"), &a("bot@win", "bot@win", "agent", 11)).is_err());
+        assert!(check_reported(&q("pick"), &a("madhvan@mac", "bot@win", "human", 11)).is_err());
+        assert!(check_reported(&q("pick"), &a("yash@mac", "other@win", "human", 11)).is_err());
+        assert!(check_reported(&q("pick"), &a("yash@mac", "bot@win", "human", 9)).is_err());
     }
 }

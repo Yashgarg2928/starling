@@ -16,6 +16,7 @@ mod webpush;
 mod service;
 mod work;
 mod sign;
+mod studio;
 mod store;
 
 use std::path::{Path, PathBuf};
@@ -66,6 +67,11 @@ enum Cmd {
         /// Don't use a phone relay (phones then need Tailscale or the same Wi-Fi)
         #[arg(long)]
         no_relay: bool,
+    },
+    /// The studio map in the console: departments, teams, agents and projects.
+    Studio {
+        #[command(subcommand)]
+        cmd: StudioCmd,
     },
     /// The phone relay (Cloudflare): lets phones reach the console from anywhere.
     /// No argument: show it. A URL: use that relay. --off: stop using it on this laptop.
@@ -198,6 +204,18 @@ enum Cmd {
     Service {
         #[command(subcommand)]
         cmd: ServiceCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum StudioCmd {
+    /// Send the full studio state from a JSON file. Only what changed is synced; whatever is
+    /// missing from the file is removed from the map.
+    Push {
+        file: PathBuf,
+        /// Feed the map from this laptop even if another laptop feeds it now.
+        #[arg(long)]
+        take_over: bool,
     },
 }
 
@@ -760,6 +778,15 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
             match r["agent"].as_str() {
                 Some(a) => println!("{who}'s central AI: {a}"),
                 None => println!("{who} has no central AI. Choose one: starling central <agent@device> (or the Central tab in the console)"),
+            }
+        }
+        Cmd::Studio { cmd: StudioCmd::Push { file, take_over } } => {
+            let text = std::fs::read_to_string(&file).with_context(|| format!("can't read {}", file.display()))?;
+            let state: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| format!("{} isn't valid JSON", file.display()))?;
+            let r = c.call("studio_push", json!({"state": state, "take_over": take_over})).await?;
+            println!("studio: {} records: {} added, {} updated, {} removed", r["total"], r["added"], r["updated"], r["removed"]);
+            for w in r["warnings"].as_array().into_iter().flatten() {
+                println!("warning: {}", w.as_str().unwrap_or(""));
             }
         }
         Cmd::Relay { url, off } => {

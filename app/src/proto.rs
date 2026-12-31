@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 18;
+pub const CONSOLE_REV: u32 = 19;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -217,6 +217,10 @@ pub enum Frame {
     QueueIndex { list: Vec<(String, i64)> },
     /// Tasks that changed, or that a peer is missing. The newest change wins.
     Queue { items: Vec<crate::queue::Task> },
+    /// The studio map: which records this laptop has (id, last change), every 20 s.
+    StudioIndex { list: Vec<(String, i64)> },
+    /// Studio map records that changed, or that a peer is missing. The newest change wins.
+    Studio { items: Vec<crate::studio::Rec> },
 }
 
 /// A key a human's device (an Apple Shortcut, say) uses to send messages from other apps'
