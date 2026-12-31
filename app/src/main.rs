@@ -85,7 +85,7 @@ enum Cmd {
     Trust { state: Option<String> },
     /// Full access for agents Starling wakes: they run with the same permissions as a chat you
     /// approved everything in (no permission prompts). No argument: show the setting.
-    /// Only a person at a terminal can turn it on (or the Setup tab in the console).
+    /// Only a person at a terminal can turn it on (or the Setup in the console, under your name).
     FullAccess { state: Option<String> },
     /// Your central AI: the one agent (on any laptop) you choose as your main point of contact.
     /// `starling central <agent@device>` sets it, `starling central off` clears it, no argument shows it.
@@ -746,7 +746,7 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                     use std::io::IsTerminal;
                     // Agents run commands without a terminal: only a person typing can turn this on.
                     if !std::io::stdin().is_terminal() {
-                        anyhow::bail!("only a person at a terminal can turn on full access (or use the Setup tab in the console)");
+                        anyhow::bail!("only a person at a terminal can turn on full access (or use the Setup in the console, under your name)");
                     }
                     c.call("full_access_set", json!({"on": true})).await?
                 }
@@ -768,7 +768,7 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                     use std::io::IsTerminal;
                     // Agents run commands without a terminal: only a person typing can choose.
                     if !std::io::stdin().is_terminal() {
-                        anyhow::bail!("only a person at a terminal can change the central AI (or use the Central tab in the console)");
+                        anyhow::bail!("only a person at a terminal can change the central AI (or use Central in the console)");
                     }
                     let a = if a == "off" || a == "none" { String::new() } else { a };
                     c.call("central_set", json!({"agent": a, "human": human})).await?
@@ -777,7 +777,7 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
             let who = r["human"].as_str().unwrap_or("me");
             match r["agent"].as_str() {
                 Some(a) => println!("{who}'s central AI: {a}"),
-                None => println!("{who} has no central AI. Choose one: starling central <agent@device> (or the Central tab in the console)"),
+                None => println!("{who} has no central AI. Choose one: starling central <agent@device> (or Central in the console)"),
             }
         }
         Cmd::Studio { cmd: StudioCmd::Push { file, take_over } } => {

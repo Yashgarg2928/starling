@@ -507,8 +507,24 @@ button.strow:hover{background:var(--s2)}
   .sttabs button{flex:1;height:38px;border-radius:10px;background:var(--s1);color:var(--dim);font-weight:600;font-size:14px}
   .sttabs button.on{background:var(--s3);color:var(--text)}
 }
-@media (min-width:900px){ .stbar .fl,#studioBtn{display:none} }
-#studioBtn{height:36px;padding:0 12px;border-radius:10px;background:var(--s1);font-weight:600;font-size:14px;color:var(--dim)}
+@media (min-width:900px){ .stbar .fl{display:none} }
+
+/* ---------- icons, Central button, floating window ---------- */
+.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#centralBtn{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border-radius:10px;font-weight:600;font-size:14px;color:var(--dim)}
+#centralBtn:hover,#centralBtn.on{background:var(--s1);color:var(--text)}
+#float{position:fixed;inset:0;z-index:15;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#float .fbar{flex:0 0 52px;display:flex;align-items:center;padding:0 8px 0 16px;border-bottom:1px solid var(--line);font-size:16px}
+#float .fbar button{margin-left:auto;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--dim)}
+#float .fbar button:hover{background:var(--s2);color:var(--text)}
+#floatBody{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 0 calc(16px + env(safe-area-inset-bottom))}
+#floatBody .vh h1{display:none}
+#floatBody .vh{padding:2px 16px 4px}
+#floatBody .vh:not(:has(.sub)){display:none}
+.mrow{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 10px;margin:0 -10px;width:calc(100% + 20px);border-radius:10px;font-weight:600;font-size:15px;text-align:left}
+.mrow .ic{color:var(--dim)}
+.mrow:hover{background:var(--s2)}
+.mline{height:1px;background:var(--line);margin:8px 0}
 
 /* ---------- desktop ---------- */
 @media (min-width:900px){
@@ -518,6 +534,18 @@ button.strow:hover{background:var(--s2)}
   #rail .nav{justify-content:flex-start;height:42px;padding:0 12px;border-radius:10px;font-size:14.5px}
   #rail .nav.on{background:var(--s1)}
   #rail .nav .count{margin-left:auto}
+  #rail .nav{gap:11px;white-space:nowrap}
+  #rail .nav:not(.on){color:var(--dim)}
+  #rail .nav:not(.on):hover{color:var(--text)}
+  #rail .fold{margin-top:auto}
+  #rail.mini{width:60px;flex-basis:60px}
+  #rail.mini .lb{display:none}
+  #rail.mini .nav{justify-content:center;padding:0}
+  #rail.mini .nav .count{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 5px;font-size:10.5px}
+  #rail.mini .fold .ic{transform:scaleX(-1)}
+  #float{inset:auto;width:min(760px,calc(100vw - 48px));height:min(720px,calc(100dvh - 96px));padding:0;border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.6);overflow:hidden}
+  #float .fbar{cursor:grab;user-select:none;-webkit-user-select:none}
+  #float .fbar.go{cursor:grabbing}
   #view{flex:0 0 400px;border-right:1px solid var(--line)}
   #pane{display:block;flex:1;min-width:0;position:relative}
   #pane .empty{padding-top:30vh}
@@ -539,7 +567,7 @@ button.strow:hover{background:var(--s2)}
   #pane.dragging .tile *{pointer-events:none}
   main.split #view{flex:0 0 300px}
   .sidebtn{display:flex}
-  main.noside #rail,main.noside #view{display:none}
+  main.noside:not(.full) #view{display:none}
   .agent[draggable=true]{cursor:pointer}
   main.full #view{flex:1;border-right:0}
   main.full #pane{display:none}
@@ -563,6 +591,7 @@ button.strow:hover{background:var(--s2)}
 </div></div>
 
 <!-- Shown instead of a blank page while the first load hasn't arrived (or keeps failing). -->
+<svg id="icons" width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-needs" viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-6.2L8.5 20.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z"/><path d="M12 7.8v3.7M12 14v.01"/></symbol><symbol id="i-agents" viewBox="0 0 24 24"><rect x="4.5" y="8" width="15" height="11.5" rx="3.5"/><path d="M12 8V5.3M9.2 12.8v1.8M14.8 12.8v1.8M2.5 12.5v2.8M21.5 12.5v2.8"/><circle cx="12" cy="4" r="1.3"/></symbol><symbol id="i-queue" viewBox="0 0 24 24"><path d="M5.5 18.5V6M2.8 8.7L5.5 6l2.7 2.7M12 6.5h9M12 12h7M12 17.5h4.5"/></symbol><symbol id="i-studio" viewBox="0 0 24 24"><rect x="2.5" y="9.5" width="6.5" height="5" rx="1.5"/><rect x="15" y="3.5" width="6.5" height="5" rx="1.5"/><rect x="15" y="15.5" width="6.5" height="5" rx="1.5"/><path d="M9 12h3M15 6h-1.5A1.5 1.5 0 0 0 12 7.5v9a1.5 1.5 0 0 0 1.5 1.5H15"/></symbol><symbol id="i-mind" viewBox="0 0 24 24"><path d="M12 3a6.5 6.5 0 0 0-4.1 11.55c.75.62 1.1 1.4 1.1 2.45h6c0-1.05.35-1.83 1.1-2.45A6.5 6.5 0 0 0 12 3zM9.5 20.5h5M12 17v-4.5M9.8 10.7L12 12.5l2.2-1.8"/></symbol><symbol id="i-central" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M17.9 5.9A8.5 8.5 0 1 0 20.5 12"/><circle cx="19.6" cy="8" r="1.2"/></symbol><symbol id="i-activity" viewBox="0 0 24 24"><path d="M4.2 9.5A8.2 8.2 0 1 1 4 13.5M4 4.8v4.7h4.7M12 8v4.3l3 1.8"/></symbol><symbol id="i-setup" viewBox="0 0 24 24"><path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.8 18.5h2.4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/></symbol><symbol id="i-sign" viewBox="0 0 24 24"><path d="M12 11v3.5c0 2-.6 3.9-1.7 5.5M8.6 9.2A3.5 3.5 0 0 1 15.5 11v2.5c0 1.6-.2 3.1-.7 4.6M5.6 7.4A7 7 0 0 1 19 11v2c0 .9 0 1.8-.2 2.7M5 11v2.5c0 1.3-.3 2.5-.8 3.6"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7l4-3.5L16 7M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5"/></symbol><symbol id="i-fold" viewBox="0 0 24 24"><path d="M13 7l-5 5 5 5M19 7l-5 5 5 5"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol></svg>
 <div id="conn"><div class="box">
   <h1>Starling</h1>
   <div class="sub" id="connTxt">Connecting to your laptop...</div>
@@ -571,38 +600,35 @@ button.strow:hover{background:var(--s2)}
 
 <div id="app" class="hidden">
   <header>
-    <button class="sidebtn" data-act="side" id="sideBtn" title="Hide side panels (Cmd+\)" aria-label="Hide side panels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
+    <button class="sidebtn" data-act="side" id="sideBtn" title="Hide the list (Cmd+\)" aria-label="Hide the list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
     <button class="me" data-act="account" id="meBtn"></button>
     <span class="grow"></span>
-    <button id="studioBtn" data-go="studio">Studio</button>
+    <button id="centralBtn" data-go="central"><svg class="ic" aria-hidden="true"><use href="#i-central"/></svg>Central</button>
     <button class="stopbtn" id="stopBtn" data-act="stop"><i></i>Stop</button>
   </header>
   <div id="netbar" class="hidden"></div>
   <div id="banner" class="hidden"><span id="bannerTxt"></span><button data-act="resume">Resume</button></div>
   <main>
     <aside id="rail">
-      <button class="nav" data-go="central">Central</button>
-      <button class="nav" data-go="needs">Needs you<span class="count hidden" data-badge="needs"></span></button>
-      <button class="nav" data-go="agents">Agents<span class="count unread hidden" data-badge="unread"></span></button>
-      <button class="nav" data-go="activity">Activity</button>
-      <button class="nav" data-go="queue">Queue</button>
-      <button class="nav" data-go="studio">Studio</button>
-      <button class="nav" data-go="mind">Mind</button>
-      <button class="nav hidden" data-go="setup" data-admin>Setup</button>
+      <button class="nav" data-go="needs" aria-label="Needs you"><svg class="ic" aria-hidden="true"><use href="#i-needs"/></svg><span class="lb">Needs you</span><span class="count hidden" data-badge="needs"></span></button>
+      <button class="nav" data-go="agents" aria-label="Agents"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg><span class="lb">Agents</span><span class="count unread hidden" data-badge="unread"></span></button>
+      <button class="nav" data-go="queue" aria-label="Queue"><svg class="ic" aria-hidden="true"><use href="#i-queue"/></svg><span class="lb">Queue</span></button>
+      <button class="nav" data-go="studio" aria-label="Studio"><svg class="ic" aria-hidden="true"><use href="#i-studio"/></svg><span class="lb">Studio</span></button>
+      <button class="nav" data-go="mind" aria-label="Mind"><svg class="ic" aria-hidden="true"><use href="#i-mind"/></svg><span class="lb">Mind</span></button>
+      <button class="nav fold" data-act="rail" id="railBtn"><svg class="ic" aria-hidden="true"><use href="#i-fold"/></svg><span class="lb">Collapse</span></button>
     </aside>
     <div id="view"></div>
     <div id="pane"></div>
   </main>
   <nav id="tabs">
-    <button data-go="central"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.5"/></svg>Central</button>
-    <button data-go="needs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>Needs you<span class="count hidden" data-badge="needs"></span></button>
-    <button data-go="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>Agents<span class="count unread hidden" data-badge="unread"></span></button>
-    <button data-go="activity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Activity</button>
-    <button data-go="queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Queue</button>
-    <button data-go="mind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.5h11v15l-5.5-3.6-5.5 3.6z"/></svg>Mind</button>
-    <button data-go="setup" data-admin class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Setup</button>
+    <button data-go="needs"><svg class="ic" aria-hidden="true"><use href="#i-needs"/></svg>Needs you<span class="count hidden" data-badge="needs"></span></button>
+    <button data-go="agents"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg>Agents<span class="count unread hidden" data-badge="unread"></span></button>
+    <button data-go="queue"><svg class="ic" aria-hidden="true"><use href="#i-queue"/></svg>Queue</button>
+    <button data-go="studio"><svg class="ic" aria-hidden="true"><use href="#i-studio"/></svg>Studio</button>
+    <button data-go="mind"><svg class="ic" aria-hidden="true"><use href="#i-mind"/></svg>Mind</button>
   </nav>
 </div>
+<div id="float" class="hidden" role="dialog" aria-label="Window"><div class="fbar" id="floatBar"><b id="floatName"></b><button data-act="float-close" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div><div id="floatBody"></div></div>
 <div id="viewer" class="hidden"><div class="stage" id="viewerStage"></div><div class="bar"><span class="n" id="viewerName"></span><a id="viewerDl" download>Download</a><button data-act="viewer-close">Close</button></div></div>
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <div id="toast" class="hidden"></div>
@@ -885,12 +911,15 @@ function onRoute(){
     const open = ()=> S ? shareComposeSheet(sh[1]) : setTimeout(open, 300); open(); return; }
   const a = h.match(/^#\/a\/(.+)$/);
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
-  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs'; route={v:['central','needs','agents','activity','queue','studio','mind','setup'].includes(v)?v:'agents'}; }
+  else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs';
+    if (v==='setup' || v==='activity'){ history.replaceState(null, '', location.pathname + '#/agents'); ui.float = v; } // old links: these are windows now
+    route={v:['central','needs','agents','queue','studio','mind'].includes(v)?v:'agents'}; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
 const wide = () => matchMedia('(min-width:900px)').matches;
 let mounted = null;
+const FULL = ['central','mind','queue','studio']; // screens that take the space of the chats
 
 // ============ render ============
 function render(){
@@ -909,7 +938,7 @@ function render(){
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
   const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
   document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
-  document.querySelector('main').classList.toggle('full', route.v==='setup' || route.v==='central' || route.v==='mind' || route.v==='queue' || route.v==='studio');
+  document.querySelector('main').classList.toggle('full', FULL.includes(route.v));
   document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
 
   // On wide screens chats live in the panes on the right (side by side); on phones a chat
@@ -919,18 +948,47 @@ function render(){
     if (route.v==='thread'){ const a = route.addr; route = {v: route.from||'agents'}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
     document.querySelector('main').classList.toggle('split', ui.panes.length > 1);
     mountView(v, route.v);
-    if (route.v !== 'setup' && route.v !== 'central' && route.v !== 'mind' && route.v !== 'queue' && route.v !== 'studio') renderPanes(); // hidden then: don't mark anything seen
+    if (!FULL.includes(route.v)) renderPanes(); // hidden then: don't mark anything seen
   } else {
     if (route.v==='thread'){ if(mounted!=='t:'+route.addr){ mounted='t:'+route.addr; v.innerHTML=''; mountThread(v, route.addr); } updateThread(v, route.addr); }
     else mountView(v, route.v);
     $('tabs').classList.toggle('hidden', route.v==='thread');
   }
+  renderFloat();
 }
+// Setup and Activity open from the profile in a window over whatever is on screen. On wide
+// screens it can be dragged by its title bar; on phones it fills the screen.
+const FLOATS = {setup:'Setup', activity:'Activity'};
+let floatOn = null, floatAt = null;
+function renderFloat(){
+  if (ui.float==='setup' && !S.me.admin) ui.float = null;
+  const w = $('float'), k = ui.float;
+  w.classList.toggle('hidden', !k);
+  if (!k){ if (floatOn){ floatOn = null; $('floatBody').innerHTML = ''; } return; }
+  if (floatOn !== k){ floatOn = k; $('floatName').textContent = FLOATS[k]; w.setAttribute('aria-label', FLOATS[k]); $('floatBody').innerHTML = ''; $('floatBody').scrollTop = 0; MOUNT[k]($('floatBody')); placeFloat(); }
+  UPDATE[k]($('floatBody'));
+}
+function placeFloat(){
+  const w = $('float'); if (!wide()){ w.style.left = w.style.top = ''; return; }
+  const W = w.offsetWidth, H = w.offsetHeight; floatAt ||= {x:(innerWidth-W)/2, y:(innerHeight-H)/2};
+  floatAt = {x:Math.max(0, Math.min(innerWidth-W, floatAt.x)), y:Math.max(0, Math.min(innerHeight-52, floatAt.y))};
+  w.style.left = floatAt.x+'px'; w.style.top = floatAt.y+'px';
+}
+function closeFloat(){ ui.float = null; renderFloat(); }
+$('floatBar').addEventListener('pointerdown', e=>{
+  if (!wide() || e.button || e.target.closest('button')) return;
+  const b = $('floatBar'), dx = e.clientX-floatAt.x, dy = e.clientY-floatAt.y; b.setPointerCapture(e.pointerId); b.classList.add('go');
+  const mv = e=>{ floatAt = {x:e.clientX-dx, y:e.clientY-dy}; placeFloat(); };
+  const up = ()=>{ b.classList.remove('go'); b.removeEventListener('pointermove', mv); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up); };
+  b.addEventListener('pointermove', mv); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+});
+// Escape closes what's on top first: the file viewer, a sheet, then the window.
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && ui.float && $('viewer').classList.contains('hidden') && $('sheet').classList.contains('hidden')){ e.stopImmediatePropagation(); closeFloat(); } }, true);
 function mountView(v, name){
   if (mounted!==name){ mounted=name; v.innerHTML=''; v.scrollTop=0; MOUNT[name](v); }
   UPDATE[name](v);
 }
-window.addEventListener('resize', ()=>{ mounted=null; $('pane').innerHTML=''; render(); });
+window.addEventListener('resize', ()=>{ mounted=null; $('pane').innerHTML=''; render(); if (ui.float) placeFloat(); });
 
 // Keyed list: reuses nodes, only re-renders the part that changed, never touches inputs.
 function sync(box, items, key, html, extra){
@@ -1078,12 +1136,20 @@ function paintDl(){
 }
 
 document.addEventListener('keydown', e=>{ if (e.key==='Escape' && !$('viewer').classList.contains('hidden')) closeViewer(); });
-// Wide screens: hide the left panels (menu and list) to give the chats the whole width.
+// The menu on the left, down to its icons. Separate from hiding the agent list.
+function toggleRail(force){
+  const r = $('rail'), on = force ?? !r.classList.contains('mini');
+  r.classList.toggle('mini', on); localStorage.setItem('starling_rail', on ? 'mini' : '');
+  r.querySelectorAll('[data-go]').forEach(b=>{ b.title = on ? b.getAttribute('aria-label') : ''; });
+  $('railBtn').title = on ? 'Expand menu' : ''; $('railBtn').setAttribute('aria-label', on ? 'Expand menu' : 'Collapse menu');
+}
+toggleRail(localStorage.getItem('starling_rail')==='mini');
+// Wide screens: hide the list beside the menu to give the chats its width.
 function toggleSide(force){
   const off = force ?? !document.querySelector('main').classList.contains('noside');
   document.querySelector('main').classList.toggle('noside', off);
   localStorage.setItem('starling_noside', off ? '1' : '');
-  const b = $('sideBtn'); const t = off ? 'Show side panels (Cmd+\\)' : 'Hide side panels (Cmd+\\)';
+  const b = $('sideBtn'); const t = off ? 'Show the list (Cmd+\\)' : 'Hide the list (Cmd+\\)';
   b.title = t; b.setAttribute('aria-label', t); b.classList.toggle('on', off);
 }
 toggleSide(!!localStorage.getItem('starling_noside'));
@@ -2184,7 +2250,7 @@ let SU = null, suAt = 0, suBusy = false;
 async function loadSetup(force){
   if (suBusy || (!force && Date.now()-suAt < 4000)) return;
   suBusy = true;
-  try{ SU = await api(BASE+'/api/admin', {method:'overview'}); suAt = Date.now(); if(route.v==='setup') UPDATE.setup($('view')); }
+  try{ SU = await api(BASE+'/api/admin', {method:'overview'}); suAt = Date.now(); if(ui.float==='setup') UPDATE.setup($('floatBody')); }
   catch(e){ toast(e.message); } finally{ suBusy = false; }
 }
 function admin(method, params){ return api(BASE+'/api/admin', {method, params: params||{}}); }
@@ -2293,14 +2359,14 @@ async function setupAction(act, el){
     switch(act){
       case 'su-claude-on': el.disabled=true; await admin('claude_connect'); toast('Claude Code connected'); break;
       case 'su-claude-off': if(!confirmTap(el)) return; await admin('claude_disconnect'); toast('Disconnected'); break;
-      case 'su-trust': { const on = !SU.team_trust; el.disabled=true; const r = await admin('trust_set', {on}); SU.team_trust = r.team; suAt = 0; UPDATE.setup($('view'));
+      case 'su-trust': { const on = !SU.team_trust; el.disabled=true; const r = await admin('trust_set', {on}); SU.team_trust = r.team; suAt = 0; UPDATE.setup($('floatBody'));
         toast(r.permissions ? 'Saved, but Claude Code permissions were not updated: '+r.permissions : on ? 'Teammates\' agents trusted' : 'Trust turned off'); break; }
       case 'su-full': { const on = !SU.full_access;
         if (on && !el.dataset.armed){ el.dataset.armed='1'; el.querySelector('.sub').textContent = 'Tap again to turn on full access.';
-          setTimeout(()=>{ if(el.isConnected){ delete el.dataset.armed; $('suTrust')._h=''; UPDATE.setup($('view')); } }, 5000); return; }
-        el.disabled=true; const r = await admin('full_access_set', {on}); SU.full_access = r.on; suAt = 0; UPDATE.setup($('view'));
+          setTimeout(()=>{ if(el.isConnected){ delete el.dataset.armed; $('suTrust')._h=''; UPDATE.setup($('floatBody')); } }, 5000); return; }
+        el.disabled=true; const r = await admin('full_access_set', {on}); SU.full_access = r.on; suAt = 0; UPDATE.setup($('floatBody'));
         toast(r.on ? 'Full access on for woken agents' : 'Full access off'); break; }
-      case 'su-work': { const on = !SU.work_share; el.disabled=true; const r = await admin('work_share_set', {on}); SU.work_share = r.on; suAt = 0; UPDATE.setup($('view'));
+      case 'su-work': { const on = !SU.work_share; el.disabled=true; const r = await admin('work_share_set', {on}); SU.work_share = r.on; suAt = 0; UPDATE.setup($('floatBody'));
         toast(r.on ? 'Other laptops can see agents\' work here' : 'Agents\' work stays on this laptop'); break; }
       case 'su-relay-on': { const u = SU.default_relay || prompt('Your phone relay address (https://…pages.dev)'); if (!u) break; el.disabled=true; await admin('relay_set', {url: u.trim()}); toast('Phone relay on'); break; }
       case 'su-relay-off': if(!confirmTap(el)) return; await admin('relay_set', {url: null}); toast('Phone relay off on this laptop'); break;
@@ -2355,10 +2421,14 @@ function accountSheet(){
   const me = meName(), devs = S.devices||[];
   sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">${avatar(me,44)}<div><h2>${esc(title(me))}</h2><div class="sub">Signed in on ${esc(S.device)}${S.me.owner?' with the owner token':''}</div></div></div>
     <div id="qrBox"></div>
-    <button class="btn" data-act="qr" style="width:100%;justify-content:center;margin-bottom:8px">Sign in on another phone</button>
-    <button class="btn" data-act="notif" style="width:100%;justify-content:center;margin-bottom:8px">Notifications</button>
-    <button class="btn" data-act="signing" style="width:100%;justify-content:center;margin-bottom:8px">Signing</button>
-    <button class="btn" data-act="sharing" style="width:100%;justify-content:center;margin-bottom:14px">Share from other apps</button>
+    ${S.me.admin?`<button class="mrow" data-act="float" data-v="setup"><svg class="ic"><use href="#i-setup"/></svg>Setup</button>`:''}
+    <button class="mrow" data-act="float" data-v="activity"><svg class="ic"><use href="#i-activity"/></svg>Activity</button>
+    <div class="mline"></div>
+    <button class="mrow" data-act="qr"><svg class="ic"><use href="#i-phone"/></svg>Sign in on another phone</button>
+    <button class="mrow" data-act="notif"><svg class="ic"><use href="#i-bell"/></svg>Notifications</button>
+    <button class="mrow" data-act="signing"><svg class="ic"><use href="#i-sign"/></svg>Signing</button>
+    <button class="mrow" data-act="sharing"><svg class="ic"><use href="#i-share"/></svg>Share from other apps</button>
+    <div class="mline" style="margin-bottom:14px"></div>
     <div class="sub" style="margin-bottom:4px">Laptops</div>
     ${devs.map(d=>`<div class="row"><span class="dot ${d.online?'working':'offline'}"></span>${esc(d.name)}<span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></div>`).join('')}
     <div style="display:flex;justify-content:space-between;margin-top:14px"><button class="link" data-act="logout">Sign out</button><button class="link" data-act="close">Close</button></div>`);
@@ -2367,7 +2437,7 @@ async function showQr(){
   try{
     const r = await api(BASE+'/api/signin-qr', {origin: location.origin + BASE});
     const local = /^https?:\/\/(127\.|localhost)/.test(r.url);
-    $('qrBox').innerHTML = `<div class="qr">${r.svg}</div><p class="p" style="text-align:center">Scan with the iPhone camera to sign in as ${esc(title(r.name))}. Works once, for 10 minutes.${local?'<br>This link only works on this laptop. Turn on the phone relay to sign in phones from anywhere (Setup, Phone).':''}</p>`;
+    $('qrBox').innerHTML = `<div class="qr">${r.svg}</div><p class="p" style="text-align:center">Scan with the iPhone camera to sign in as ${esc(title(r.name))}. Works once, for 10 minutes.${local?'<br>This link only works on this laptop. Turn on the phone relay to sign in phones from anywhere (tap your name, then Setup, Phone).':''}</p>`;
     // The QR replaces itself, not its parent: drop the button.
     document.querySelector('[data-act="qr"]')?.remove();
   }catch(e){ toast(e.message); }
@@ -2389,14 +2459,14 @@ async function sendNewTask(){
 
 // ============ actions (one delegated handler) ============
 document.addEventListener('click', async e=>{
-  const g = e.target.closest('[data-go]'); if (g){ go(g.dataset.go); return; }
+  const g = e.target.closest('[data-go]'); if (g){ if (wide() && !FULL.includes(g.dataset.go)) toggleSide(false); go(g.dataset.go); return; }
   const el = e.target.closest('[data-act]');
   if (!el){ const row = e.target.closest('.agent[data-k]'); if(row) openThread(row.dataset.k);
     const aa = e.target.closest('.aa[data-k]'); if(aa && !e.target.closest('a')){ const id=aa.dataset.k; ui.open.has(id)?ui.open.delete(id):ui.open.add(id); aa.classList.toggle('open'); }
     return; }
   const act = el.dataset.act, id = el.dataset.id;
   switch(act){
-    case 'open': if(!isHuman(el.dataset.a)) openThread(el.dataset.a); break;
+    case 'open': if(!isHuman(el.dataset.a)){ if (el.closest('#float')){ closeFloat(); if (wide() && FULL.includes(route.v)) go('agents'); } openThread(el.dataset.a); } break;
     case 'back': history.length>1 ? history.back() : go(route.from||'agents'); break;
     case 'qreply': {
       const card = el.closest('[data-k]'), ta = card.querySelector('textarea'), text = ta.value.trim(); if(!text) return ta.focus();
@@ -2498,6 +2568,9 @@ document.addEventListener('click', async e=>{
     case 'stop': stopSheet(); break;
     case 'resume': try{ await api(BASE+'/api/pause', {paused:false}); toast('Resumed'); refresh(); }catch(err){ toast(err.message); } break;
     case 'side': toggleSide(); break;
+    case 'rail': toggleRail(); break;
+    case 'float': closeSheet(); ui.float = el.dataset.v; renderFloat(); break;
+    case 'float-close': closeFloat(); break;
     case 'account': accountSheet(); break;
     case 'qr': showQr(); break;
     case 'notif': notifSheet(); break;
@@ -2506,7 +2579,7 @@ document.addEventListener('click', async e=>{
     case 'pushtest': try{ const r=await api(BASE+'/api/push/test', {}); toast(r.sent?`Sent to ${r.sent} device${r.sent>1?'s':''}`:'No device has notifications on'); }catch(err){ toast(err.message); } break;
     case 'pushpref': { el.classList.toggle('on'); savePushPrefs(); break; }
     case 'nudgeoff': localStorage.setItem('starling_nudge', '1'); render(); break;
-    case 'logout': await fetch(BASE+'/api/logout', {method:'POST', headers:{'X-Starling':'1'}}); closeSheet(); showLogin(); break;
+    case 'logout': await fetch(BASE+'/api/logout', {method:'POST', headers:{'X-Starling':'1'}}); closeSheet(); closeFloat(); showLogin(); break;
     case 'newtask': newTaskSheet(); break;
     case 'retry': $('connTxt').textContent = 'Connecting to your laptop...'; wake(); break;
     case 'vplay': {
