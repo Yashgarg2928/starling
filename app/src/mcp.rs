@@ -73,6 +73,14 @@ pub async fn run(paths: Paths, agent: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// How to write to a person: the console draws this (chartHtml, flowHtml and mdHtml in console.html).
+const FORMAT: &str = "What you write to a person is shown formatted (Markdown: headings, bold, lists, quotes, links, code, tables). \
+    Keep short answers plain; use a table to compare several things, and a graph when the shape of the numbers matters. \
+    A graph is a fenced block marked chart, one `name: value` per line: `type: bar` (or line, pie), optional `title:` and `unit:`, then either \
+    `Label: 12` lines, or `x: Mon, Tue, Wed` followed by one line per series such as `Views: 3, 5, 9` (plain numbers, no thousands separators, \
+    - for a missing one). A diagram is a fenced block marked flow with lines such as `Script > Voice > Edit`; add (done), (working), (blocked) \
+    or (next) after a name to show its state.";
+
 fn instructions(agent: Option<String>, fixed: bool, team: bool, kin: Option<&Kin>) -> String {
     let who = match (&agent, fixed) {
         (Some(a), _) => format!("This chat is the agent '{a}' in the user's Starling mesh."),
@@ -88,7 +96,7 @@ fn instructions(agent: Option<String>, fixed: bool, team: bool, kin: Option<&Kin
          Use list_agents to see who exists, send to message any agent (agent@device) or a human by name (e.g. yash, madhvan; \
          `me` reaches whichever human is around), inbox to read messages, wait_for_message to listen. New messages also \
          appear in this chat automatically. When you start or finish a piece of work, call set_activity with one short line \
-         so the humans can see what you are doing. {}",
+         so the humans can see what you are doing. {FORMAT} {}",
         crate::proto::notice(team)
     )
 }

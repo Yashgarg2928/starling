@@ -516,12 +516,30 @@ button.strow:hover{background:var(--s2)}
 .doc .dmeta{display:flex;align-items:center;gap:10px;color:var(--dim);font-size:13px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .doc .dmeta span{flex:1;min-width:0}
 .doc .dmeta a{color:var(--text);font-weight:600}
-.doc h1,.doc h2,.doc h3,.doc h4{line-height:1.3;margin:22px 0 8px} .doc h1{font-size:22px} .doc h2{font-size:18px} .doc h3{font-size:16px} .doc h4{font-size:15px}
-.doc p{margin:0 0 12px} .doc ul,.doc ol{margin:0 0 12px;padding-left:22px} .doc li{margin:3px 0}
-.doc blockquote{margin:0 0 12px;padding-left:12px;border-left:2px solid var(--faint);color:var(--dim)}
-.doc pre{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 12px} .doc .code{background:var(--s1);border-radius:10px;padding:12px}
-.doc a{text-decoration:underline} .doc hr{border:0;border-top:1px solid var(--line);margin:18px 0}
-.doc .tw{overflow-x:auto;margin:0 0 12px} .doc table{border-collapse:collapse;font-size:14px} .doc th,.doc td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+:is(.doc,.mdx) h1,:is(.doc,.mdx) h2,:is(.doc,.mdx) h3,:is(.doc,.mdx) h4{line-height:1.3;margin:22px 0 8px} :is(.doc,.mdx) h1{font-size:22px} :is(.doc,.mdx) h2{font-size:18px} :is(.doc,.mdx) h3{font-size:16px} :is(.doc,.mdx) h4{font-size:15px}
+:is(.doc,.mdx) p{margin:0 0 12px} :is(.doc,.mdx) ul,:is(.doc,.mdx) ol{margin:0 0 12px;padding-left:22px} :is(.doc,.mdx) li{margin:3px 0}
+:is(.doc,.mdx) blockquote{margin:0 0 12px;padding-left:12px;border-left:2px solid var(--faint);color:var(--dim)}
+:is(.doc,.mdx) pre{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 12px} :is(.doc,.mdx) .code{background:var(--s1);border-radius:10px;padding:12px}
+:is(.doc,.mdx) a{text-decoration:underline} :is(.doc,.mdx) hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+:is(.doc,.mdx) .tw{overflow-x:auto;margin:0 0 12px} :is(.doc,.mdx) table{border-collapse:collapse;font-size:14px} :is(.doc,.mdx) th,:is(.doc,.mdx) td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+.mdx{line-height:1.5;overflow-wrap:anywhere;min-width:0}
+.mdx p,.doc p{white-space:pre-wrap}
+.mdx h1{font-size:18px} .mdx h2{font-size:16.5px} .mdx h3,.mdx h4{font-size:15px} .mdx h1,.mdx h2,.mdx h3,.mdx h4{margin:14px 0 6px}
+.mdx p,.mdx ul,.mdx ol,.mdx blockquote,.mdx pre,.mdx .tw{margin-bottom:9px}
+.mdx>:first-child{margin-top:0} .mdx>:last-child{margin-bottom:0}
+.mdx .code{background:var(--bg)} .mdx code{background:var(--bg)} .mdx th,.mdx td{border-color:var(--s3)} .mdx table{overflow-wrap:normal}
+.arow>.mdx{flex:1}
+.b .tm .cpy{color:var(--dim);font-size:11px;font-weight:600;margin-left:8px;padding:4px}
+.chart{margin:4px 0 12px;max-width:100%} .mdx>.chart:last-child{margin-bottom:2px}
+.cht{font-weight:600;font-size:14px;margin-bottom:8px}
+.chs{max-width:100%;height:auto} .chs text{fill:var(--dim);font-size:11px} .chs line{stroke:var(--line)} .chs line.z{stroke:var(--faint)} .chs .dt{stroke:var(--s2);stroke-width:2}
+.chs .hit{fill:transparent} .chs .hit:hover{fill:rgba(255,255,255,.05)}
+.chl{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--dim);margin-bottom:8px} .chl i,.chr i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;flex:none}
+.chb{display:grid;grid-template-columns:fit-content(40%) minmax(90px,260px) auto;gap:7px 10px;align-items:center;font-size:13px} .chb span{overflow-wrap:normal;word-break:normal} .chb i{display:block;height:14px;min-width:1px;border-radius:0 4px 4px 0;background:#338ced} .chb b,.chr b{font-weight:600;white-space:nowrap}
+.chp{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center} .chp path,.chp circle{stroke:var(--s2);stroke-width:2} .chr{display:flex;align-items:center;font-size:13px;margin:5px 0} .chr span{margin-right:12px;flex:1}
+.chart details{margin-top:6px;font-size:13px} .chart summary{color:var(--dim);cursor:pointer;font-weight:600} .chart details .tw{margin-top:6px}
+.flow rect{fill:var(--bg);stroke:var(--faint)} .flow text{fill:var(--text);font-size:13px;text-anchor:middle} .flow text.s{fill:var(--dim);font-size:11px} .flow .ln{fill:none;stroke:var(--dim);stroke-width:1.5} .flow marker path{fill:var(--dim)}
+.flow .done rect{stroke:var(--green)} .flow .working rect{stroke:var(--blue)} .flow .blocked rect{stroke:var(--red)} .flow .next rect{stroke-dasharray:4 3}
 .sttabs{display:flex;gap:6px;margin-bottom:12px}
 .sttabs button{flex:1;height:34px;border-radius:9px;background:var(--s1);color:var(--dim);font-weight:600;font-size:13.5px}
 .sttabs button.on{background:var(--s3);color:var(--text)}
@@ -1250,19 +1268,19 @@ function askCardHtml(m){
   const optFiles = new Set((a.options||[]).map(o=>o.file).filter(Boolean));
   const rest = (m.attachments||[]).map((x,i)=>[x,i]).filter(([x])=>!optFiles.has(x.name));
   const files = rest.length ? filesHtml({...m, attachments: rest.map(([x])=>x)}).replace(/idx=(\d+)/g, (_,k)=>'idx='+rest[+k][1]) : '';
-  const rec = a.recommend ? `<div class="arow"><span class="k">Recommended</span><span>${esc(a.recommend)}</span></div>` : '';
+  const rec = a.recommend ? `<div class="arow"><span class="k">Recommended</span>${rich(a.recommend)}</div>` : '';
   const opts = (a.options||[]).length ? `<div class="aopts">${a.options.map(o=>`<div class="aopt">
       <div class="ol"><b>${esc(o.id)}</b><span>${esc(o.label)}</span>${a.kind==='pick'?`<button class="pick" data-act="ans" data-id="${esc(m.id)}" data-choice="${esc(o.id)}">Pick ${esc(o.id)}</button>`:''}</div>
       ${o.note?`<div class="on">${esc(o.note)}</div>`:''}${o.file?optFile(m,o):''}</div>`).join('')}</div>` : '';
   const steps = (a.steps||[]).length ? `<ol class="asteps">${a.steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>` : '';
   const due = a.deadline ? `<div class="adue${a.deadline-Date.now()<3600e3?' soon':''}">If you don't answer by ${esc(whenText(a.deadline))} (${esc(dueText(a.deadline))}): ${esc(a.default)}</div>` : '';
   const ctxBits = [['Background', a.context], ['Tried', a.tried], ['Cost', a.cost], ['Related', (a.related||[]).join(', ')], ['Acts on it', (a.acts||[]).map(local).join(', ')], ['Area', a.area]].filter(([,v])=>v);
-  const ctx = ctxBits.length ? `<button class="link ctxb" data-act="ctx" data-id="${esc(m.id)}">${open?'Hide context':'Context'}</button>${open?`<div class="actx">${ctxBits.map(([k,v])=>`<div class="arow"><span class="k">${k}</span><span class="txt">${esc(v)}</span></div>`).join('')}</div>`:''}` : '';
-  const th = askThread(m).map(({q, replies})=>`<div class="aq"><div class="qq"><span class="k">You asked</span>${esc(q.answer.text)}</div>${replies.length ? replies.map(r=>`<div class="qa txt">${esc(r.body)}</div>${filesHtml(r)}`).join('') : `<div class="qa wait">Waiting for ${esc(local(m.from))}'s answer</div>`}</div>`).join('');
+  const ctx = ctxBits.length ? `<button class="link ctxb" data-act="ctx" data-id="${esc(m.id)}">${open?'Hide context':'Context'}</button>${open?`<div class="actx">${ctxBits.map(([k,v])=>`<div class="arow"><span class="k">${k}</span>${k==='Background'||k==='Tried'?rich(v):`<span class="txt">${esc(v)}</span>`}</div>`).join('')}</div>`:''}` : '';
+  const th = askThread(m).map(({q, replies})=>`<div class="aq"><div class="qq"><span class="k">You asked</span>${esc(q.answer.text)}</div>${replies.length ? replies.map(r=>`<div class="qa">${said(r)}</div>${filesHtml(r)}`).join('') : `<div class="qa wait">Waiting for ${esc(local(m.from))}'s answer</div>`}</div>`).join('');
   return `<div class="top"><span class="kind k-${esc(a.kind)}">${esc(KIND_WORD[a.kind]||'Ask')}</span><button class="who" data-act="open" data-a="${esc(m.from)}">${esc(local(m.from))}</button>${ref}<span class="meta">${ago(m.created_at)}</span></div>
     <div class="atitle">${esc(a.title)}</div>
     ${a.subject?`<div class="arow"><span class="k">Covers</span><span class="txt">${esc(a.subject)}</span></div>`:''}
-    ${a.why?`<div class="arow"><span class="k">For</span><span>${esc(a.why)}</span></div>`:''}
+    ${a.why?`<div class="arow"><span class="k">For</span>${rich(a.why)}</div>`:''}
     ${files}${opts}${steps}${rec}${due}${ctx}${th}`;
 }
 function askActsHtml(m){
@@ -1287,8 +1305,8 @@ function plainCardHtml(m){
   const who = isHuman(m.from) ? title(local(m.from)) : local(m.from);
   const to = local(m.to)==='me' && meName()!=='me' ? '<span class="tag">to anyone</span>' : '';
   return `<div class="top"><button class="who" data-act="open" data-a="${esc(src.from)}">${esc(who)}</button>${o?`<span class="tag">handed you a question from ${esc(local(o.from))}</span>`:to}<span class="meta">${ago(m.created_at)}</span></div>
-    ${m.body?`<div class="body txt">${esc(m.body)}</div>`:''}${filesHtml(m)}
-    ${o?`<div class="quote txt">${esc(o.body)}</div>${filesHtml(o)}`:''}`;
+    ${m.body?`<div class="body">${said(m)}</div>`:''}${filesHtml(m)}
+    ${o?`<div class="quote">${said(o)}</div>${filesHtml(o)}`:''}`;
 }
 function plainActs(el, m){
   const r=document.createElement('div');
@@ -1332,7 +1350,7 @@ UPDATE.needs = v => {
   const sig = ow.map(m=>m.id).join()+ui.othersOpen;
   if (box._sig !== sig){ box._sig = sig;
     box.innerHTML = Object.entries(by).map(([h, l])=>`<button data-act="others">${l.length} waiting for ${esc(title(h))} ${IC.chev}</button>` +
-      (ui.othersOpen ? l.slice().reverse().map(m=>`<div class="orow" data-act="open" data-a="${esc(m.from)}"><b>${esc(local(m.from))}</b><span class="t">${esc(m.ask?.title || m.body || (m.attachments||[]).map(a=>a.name).join(', '))}</span><span>${ago(m.created_at)}</span></div>`).join('') : '')).join('');
+      (ui.othersOpen ? l.slice().reverse().map(m=>`<div class="orow" data-act="open" data-a="${esc(m.from)}"><b>${esc(local(m.from))}</b><span class="t">${esc(m.ask?.title || mdPlain(m.body||'') || (m.attachments||[]).map(a=>a.name).join(', '))}</span><span>${ago(m.created_at)}</span></div>`).join('') : '')).join('');
   }
   // Your recent answers: what you decided, in your words, and what the agent was told.
   const done = answeredRecently(), db = $('ibDone');
@@ -1352,7 +1370,7 @@ function lastOf(addr){ const l=msgs(); for(let i=l.length-1;i>=0;i--){ if(l[i].f
 function asksMe(addr){ return needs().some(m=>m.from===addr); }
 function agentRowHtml(a){
   const [k, word] = stateOf(a), last = lastOf(a.address), un = unreadFrom(a.address).length;
-  const line = a.activity || (last && (last.body || (last.attachments||[]).map(x=>x.name).join(', '))) || a.description || word;
+  const line = a.activity || (last && (mdPlain(last.body||'') || (last.attachments||[]).map(x=>x.name).join(', '))) || a.description || word;
   return `<span class="dot ${k}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(line)}</div></div>
     <div class="rt">${last?ago(last.created_at):''}<span style="display:flex;gap:6px;align-items:center">${asksMe(a.address)?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</span></div>`;
 }
@@ -1861,19 +1879,107 @@ MOUNT.file = v => {
   }).catch(e=>{ if (box.isConnected) box.textContent = "Couldn't open it: " + e.message; });
 };
 UPDATE.file = () => {};
+// ---- charts, diagrams and formatted messages ----
+// An agent writes a ```chart or ```flow block as plain lines; anything that can't be read is
+// shown as the text it is. No library: these return SVG or HTML with every word escaped.
+const CHC = ['#338ced','#e76624','#00a888','#d28e05','#e24d8b','#0aac23','#9887ef','#eb6263'];
+const cut = (s, n) => s.length > n ? s.slice(0, n-1)+'…' : s;
+function chartHtml(src){
+  const c = {type:'bar', title:'', unit:'', x:null}, rows = [];
+  for (const l of src.split('\n')){ if (!l.trim()) continue;
+    const i = l.indexOf(':'), k = l.slice(0, i).trim().toLowerCase(); if (i < 1) return null;
+    if (k in c && k!=='x'){ c[k] = l.slice(i+1).trim(); continue; }
+    if (k==='x'){ c.x = l.slice(i+1).split(',').map(s=>s.trim()); continue; }
+    const j = l.lastIndexOf(':'), v = l.slice(j+1).split(',').map(s=>{ s = s.trim(); return s==='' || s==='-' ? null : Number(s.replace(/%$/,'')); });
+    if (v.some(n=>n!==null && !Number.isFinite(n))) return null; rows.push({n:l.slice(0, j).trim(), v}); }
+  c.type = c.type.toLowerCase(); if (!['bar','line','pie'].includes(c.type) || !rows.length) return null;
+  let x = c.x, ser = rows;
+  if (!x){ if (rows.some(r=>r.v.length!==1)) return null; x = rows.map(r=>r.n); ser = [{n:'', v:rows.map(r=>r.v[0])}]; }
+  if (ser.length > 8 || x.length > 200 || ser.some(s=>s.v.length!==x.length)) return null;
+  const all = ser.flatMap(s=>s.v).filter(n=>n!==null); if (!all.length) return null;
+  const pre = /^[$€£₹¥]$/.test(c.unit), unit = /^[%a-z°]{1,2}$/i.test(c.unit) ? c.unit : c.unit && !pre ? ' '+c.unit : '';
+  const num = n => n===null ? '-' : (n<0?'-':'')+(pre?c.unit:'')+Math.abs(n).toLocaleString('en-US', {maximumFractionDigits: Math.abs(n)<1?3:2})+(pre?'':unit);
+  const leg = l => `<div class="chl">${l.map(([n,i])=>`<span><i style="background:${CHC[i]}"></i>${esc(n)}</span>`).join('')}</div>`;
+  let g;
+  if (c.type==='pie'){
+    if (ser.length!==1 || all.some(n=>n<0) || x.length>8) return null;
+    const v = ser[0].v.map(n=>n||0), sum = v.reduce((a,b)=>a+b,0); if (!sum) return null;
+    const pt = (a, r) => `${(70+r*Math.sin(a)).toFixed(2)} ${(70-r*Math.cos(a)).toFixed(2)}`; let a = 0;
+    g = `<div class="chp"><svg viewBox="0 0 140 140" width="140" height="140" role="img">${v.map((n,i)=>{ if (!n) return ''; const b = a+n/sum*2*Math.PI, big = b-a>Math.PI?1:0, tip = `<title>${esc(x[i])}: ${esc(num(n))}</title>`;
+      const h = n===sum ? `<circle cx="70" cy="70" r="66" fill="${CHC[i]}">${tip}</circle>` : `<path d="M70 70L${pt(a,66)}A66 66 0 ${big} 1 ${pt(b,66)}Z" fill="${CHC[i]}">${tip}</path>`; a = b; return h; }).join('')}</svg>
+      <div>${v.map((n,i)=>`<div class="chr"><i style="background:${CHC[i]}"></i><span>${esc(x[i])}</span><b>${esc(num(ser[0].v[i]))}${unit==='%'?'':` (${Math.round(n/sum*100)}%)`}</b></div>`).join('')}</div></div>`;
+  } else if (c.type==='bar' && ser.length===1 && all.every(n=>n>=0) && x.length<=25){
+    const mx = Math.max(...all) || 1;
+    g = `<div class="chb">${x.map((n,i)=>`<span title="${esc(n)}">${esc(n)}</span><div><i style="width:${((ser[0].v[i]||0)/mx*100).toFixed(1)}%"></i></div><b>${esc(num(ser[0].v[i]))}</b>`).join('')}</div>`;
+  } else {
+    const W = wide()?360:290, H = 200, bar = c.type==='bar';
+    let lo = Math.min(...all), hi = Math.max(...all); if (bar || lo>0 && lo<hi*.6){ lo = Math.min(0, lo); } if (bar) hi = Math.max(0, hi); if (lo===hi){ hi += Math.abs(hi)||1; if (!bar) lo -= Math.abs(lo)/2; }
+    const raw = (hi-lo)/4, p = 10**Math.floor(Math.log10(raw)), st = [1,2,2.5,5,10].find(m=>m*p>=raw)*p; lo = Math.floor(lo/st+1e-9)*st; hi = Math.ceil(hi/st-1e-9)*st;
+    const ticks = []; for (let t = lo; t <= hi+st/2; t += st) ticks.push(+t.toPrecision(12));
+    const L = Math.max(...ticks.map(t=>num(t).length))*6.4+12, R = 12, T = 10, B = 24, n = x.length, slot = (W-L-R)/(bar?n:Math.max(1,n-1));
+    const X = i => bar ? L+slot*(i+.5) : n===1 ? L+(W-L-R)/2 : L+slot*i, Y = v => T+(hi-v)/(hi-lo)*(H-T-B);
+    const lab = Math.min(12, Math.max(...x.map(s=>s.length)))*6.4+10, ev = Math.max(1, Math.ceil(lab/slot));
+    const tip = i => `<title>${esc(x[i])}${ser.map(s=>`\n${s.n?esc(s.n)+': ':''}${esc(num(s.v[i]))}`).join('')}</title>`;
+    const at = i => Math.min(W-R-4, Math.max(L+4, X(i)));
+    let body = ticks.map(t=>`<line x1="${L}" x2="${W-R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" class="${t===0?'z':''}"/><text x="${L-8}" y="${(Y(t)+4).toFixed(1)}" text-anchor="end">${esc(num(t))}</text>`).join('')
+      + x.map((s,i)=>i%ev?'':`<text x="${at(i).toFixed(1)}" y="${H-6}" text-anchor="${bar?'middle':i===0&&n>1?'start':i===n-1&&n>1?'end':'middle'}">${esc(cut(s,12))}</text>`).join('');
+    if (bar){ const w = Math.min(24, Math.max(1, (slot*.76)/ser.length)), gap = w>5?2:0;
+      ser.forEach((s,k)=>s.v.forEach((v,i)=>{ if (v===null) return; const x0 = X(i)-w*ser.length/2+k*w, a = Y(Math.max(0,v)), b = Y(Math.min(0,v)); body += `<rect x="${x0.toFixed(1)}" y="${a.toFixed(1)}" width="${(w-gap).toFixed(1)}" height="${Math.max(.5,b-a).toFixed(1)}" rx="${Math.min(3,w/4).toFixed(1)}" fill="${CHC[k]}"/>`; }));
+    } else ser.forEach((s,k)=>{ let d = '', pen = 'M', dots = ''; s.v.forEach((v,i)=>{ if (v===null){ pen = 'M'; return; } d += `${pen}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`; pen = 'L'; if (n<=12 || (s.v[i-1]??null)===null && (s.v[i+1]??null)===null) dots += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4" fill="${CHC[k]}" class="dt"/>`; });
+      body += `<path d="${d}" fill="none" stroke="${CHC[k]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${dots}`; });
+    body += x.map((_,i)=>`<rect class="hit" x="${(X(i)-slot/2).toFixed(1)}" y="${T}" width="${slot.toFixed(1)}" height="${H-T-B}">${tip(i)}</rect>`).join('');
+    g = (ser.length>1 ? leg(ser.map((s,i)=>[s.n,i])) : '')+`<svg class="chs" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${body}</svg>`;
+  }
+  const tab = c.type==='bar' && ser.length===1 && all.every(n=>n>=0) && x.length<=25 || c.type==='pie' ? '' : `<details><summary>Numbers</summary><div class="tw"><table><tr><th></th>${ser.map(s=>`<th>${esc(s.n||c.title||'Value')}</th>`).join('')}</tr>${x.map((n,i)=>`<tr><td>${esc(n)}</td>${ser.map(s=>`<td>${esc(num(s.v[i]))}</td>`).join('')}</tr>`).join('')}</table></div></details>`;
+  return `<div class="chart">${c.title?`<div class="cht">${esc(c.title)}</div>`:''}${g}${tab}</div>`;
+}
+function flowHtml(src){
+  const N = new Map(), E = [];
+  const node = t => { const m = t.trim().match(/^(.*?)(?:\s*\((done|working|blocked|next)\))?$/i), n = m[1].trim(); if (!n) return null; if (!N.has(n)) N.set(n, {n, st:''}); if (m[2]) N.get(n).st = m[2].toLowerCase(); return N.get(n); };
+  for (const l of src.split('\n')){ if (!l.trim()) continue; const p = l.split(/\s*-{1,2}>\s*|\s+>\s+|\s*→\s*/).map(node); if (p.includes(null)) return null; for (let i=1;i<p.length;i++) if (p[i]!==p[i-1] && !E.some(e=>e[0]===p[i-1]&&e[1]===p[i])) E.push([p[i-1], p[i]]); }
+  const L = [...N.values()]; if (L.length<2 || L.length>40 || !E.length) return null;
+  // Rank by the longest way in; an arrow that closes a loop doesn't count.
+  const seen = new Map(), back = new Set(), walk = n => { seen.set(n, 1); for (const e of E) if (e[0]===n){ if (seen.get(e[1])===1) back.add(e); else if (!seen.has(e[1])) walk(e[1]); } seen.set(n, 2); };
+  for (const n of L) if (!seen.has(n)) walk(n);
+  for (const n of L) n.r = 0;
+  for (let k=0;k<L.length;k++) for (const e of E) if (!back.has(e)) e[1].r = Math.max(e[1].r, e[0].r+1);
+  for (const n of L){ const w = n.n.split(/\s+/), t = ['']; for (const x of w){ const i = t.length-1; if (t[i] && (t[i]+' '+x).length>18) t.push(x); else t[i] = (t[i]+' '+x).trim(); } n.t = t.slice(0,3).map(s=>cut(s,20)); if (t.length>3) n.t[2] = cut(n.t[2]+'…',20);
+    n.w = Math.max(64, Math.max(...n.t.map(s=>s.length))*7.3+22); n.h = n.t.length*17+(n.st?15:0)+15; }
+  const R = []; for (const n of L) (R[n.r] ||= []).push(n);
+  const hz = R.reduce((a,r)=>a+Math.max(...r.map(n=>n.w))+36, 0) <= (wide()?600:290), G = 14, GAP = 36;
+  let at = 0, W = 0, H = 0; const size = r => r.reduce((a,n)=>a+(hz?n.h:n.w)+G, -G), full = Math.max(...R.map(size));
+  for (const r of R){ let c = (full-size(r))/2; const d = Math.max(...r.map(n=>hz?n.w:n.h)); for (const n of r){ if (hz){ n.x = at+(d-n.w)/2; n.y = c; c += n.h+G; } else { n.y = at+(d-n.h)/2; n.x = c; c += n.w+G; } } at += d+GAP; }
+  W = hz ? at-GAP : full; H = hz ? full : at-GAP;
+  const far = E.some(e=>e[1].r-e[0].r!==1) ? 34 : 0; // room at the side for arrows that skip a row or go back
+  const line = ([a,b]) => { if (b.r-a.r===1){ const [x1,y1,x2,y2] = hz ? [a.x+a.w, a.y+a.h/2, b.x-3, b.y+b.h/2] : [a.x+a.w/2, a.y+a.h, b.x+b.w/2, b.y-3], k = hz ? (x2-x1)/2 : (y2-y1)/2; return hz ? `M${x1} ${y1}C${x1+k} ${y1} ${x2-k} ${y2} ${x2} ${y2}` : `M${x1} ${y1}C${x1} ${y1+k} ${x2} ${y2-k} ${x2} ${y2}`; }
+    return hz ? `M${a.x+a.w/2} ${a.y+a.h}C${a.x+a.w/2} ${H+far} ${b.x+b.w/2} ${H+far} ${b.x+b.w/2} ${b.y+b.h+3}` : `M${a.x+a.w} ${a.y+a.h/2}C${W+far} ${a.y+a.h/2} ${W+far} ${b.y+b.h/2} ${b.x+b.w+3} ${b.y+b.h/2}`; };
+  const vw = Math.ceil(W+(hz?0:far)+4), vh = Math.ceil(H+(hz?far:0)+4);
+  return `<div class="tw flow"><svg viewBox="-2 -2 ${vw} ${vh}" width="${vw}" height="${vh}" role="img"><defs><marker id="flA" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>${E.map(e=>`<path class="ln" d="${line(e)}" marker-end="url(#flA)"/>`).join('')}${L.map(n=>`<g class="${n.st}"><title>${esc(n.n)}</title><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="9"/>${n.t.map((t,i)=>`<text x="${n.x+n.w/2}" y="${n.y+20+i*17}">${esc(t)}</text>`).join('')}${n.st?`<text class="s" x="${n.x+n.w/2}" y="${n.y+n.t.length*17+18}">${n.st[0].toUpperCase()+n.st.slice(1)}</text>`:''}</g>`).join('')}</svg></div>`;
+}
+// What an agent wrote, formatted. A person's own words are always shown as typed.
+const RICH = new Map();
+function rich(t){
+  const k = (wide()?'w':'n')+t; let h = RICH.get(k);
+  if (h===undefined){ h = `<div class="mdx">${mdHtml(t, true)}</div>`; if (RICH.size>1500) RICH.clear(); RICH.set(k, h); }
+  return h;
+}
+const said = (m, plain) => isHuman(m.from) || plain ? `<div class="txt">${esc(m.body)}</div>` : rich(m.body);
+// One line for lists and quotes, without the marks.
+const mdPlain = t => String(t).replace(/^\s*(```|~~~)(chart|flow)[^\n]*\n[\s\S]*?(\n\s*\1|$)/gm, (_,a,k)=>k==='chart'?'(graph)':'(diagram)').replace(/^\s*(```|~~~).*$/gm,'').replace(/^\s*\|?[\s:|-]*-{2,}[\s:|-]*$/gm,'').replace(/^\s*#{1,6}\s+/gm,'').replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').replace(/^\s*\|(.*)\|\s*$/gm,(_,r)=>r.split('|').map(s=>s.trim()).join(', '));
 // Markdown to HTML. Everything is escaped first; only the tags written here come out.
-function mdHtml(src){
+function mdHtml(src, chat){
   const inl = t => { const keep = []; const put = h => '\u0001'+(keep.push(h)-1)+'\u0001';
     t = esc(t.replace(/\u0001/g,'')).replace(/`([^`]+)`/g, (_,c)=>put(`<code>${c}</code>`))
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_,a,u)=>/^https?:\/\//.test(u) ? put(`<a href="${u}" target="_blank" rel="noopener noreferrer">`)+a+put('</a>') : a)
-      .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[^\w*])\*([^*\s][^*]*)\*(?!\w)/g,'$1<i>$2</i>').replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g,'$1<i>$2</i>').replace(/~~(.+?)~~/g,'<s>$1</s>');
+      .replace(/(^|[\s(])(https?:\/\/[^\s<\u0001]+)/g, (_,b,u)=>{ const e = u.match(/(?:&quot;|&#39;|&gt;|[.,;:!?)\]*])+$/)?.[0] || ''; u = u.slice(0, u.length-e.length); return b+put(`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)+e; })
+      .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[^\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?!\w)/g,'$1<i>$2</i>').replace(/(^|[^\w])_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/g,'$1<i>$2</i>').replace(/~~(.+?)~~/g,'<s>$1</s>');
     return t.replace(/\u0001(\d+)\u0001/g, (_,i)=>keep[i]); };
   const L = src.replace(/\r/g,'').split('\n'), out = []; let i = 0, m;
-  if (L[0]==='---'){ const e = L.indexOf('---', 1); if (e>0){ out.push(`<pre class="code">${esc(L.slice(1,e).join('\n'))}</pre>`); i = e+1; } }
-  const hr = /^\s*([-*_])(\s*\1){2,}\s*$/, item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, row = l => l.trim().replace(/^\||\|$/g,'').split('|').map(c=>inl(c.trim()));
+  if (!chat && L[0]==='---'){ const e = L.indexOf('---', 1); if (e>0){ out.push(`<pre class="code">${esc(L.slice(1,e).join('\n'))}</pre>`); i = e+1; } }
+  const hr = /^\s*([-*_])(\s*\1){2,}\s*$/, item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, row = l => l.trim().replace(/^\||\|$/g,'').replace(/\\\|/g,'\u0002').split('|').map(c=>inl(c.trim().replace(/\u0002/g,'|')));
   while (i < L.length){ const l = L[i];
     if (!l.trim()){ i++; continue; }
-    if (m = l.match(/^\s*(```|~~~)/)){ const b = []; i++; while (i<L.length && !L[i].trim().startsWith(m[1])) b.push(L[i++]); i++; out.push(`<pre class="code">${esc(b.join('\n'))}</pre>`); continue; }
+    if (m = l.match(/^\s*(```|~~~)/)){ const b = []; i++; while (i<L.length && !L[i].trim().startsWith(m[1])) b.push(L[i++]); i++; const kind = l.trim().slice(3).trim().toLowerCase(), t = b.join('\n'); out.push((kind==='chart' ? chartHtml(t) : kind==='flow' ? flowHtml(t) : null) || `<pre class="code">${esc(t)}</pre>`); continue; }
     if (m = l.match(/^(#{1,6})\s+(.*?)\s*#*$/)){ const n = Math.min(4, m[1].length); out.push(`<h${n}>${inl(m[2])}</h${n}>`); i++; continue; }
     if (hr.test(l)){ out.push('<hr>'); i++; continue; }
     if (/^\s*>/.test(l)){ const b = []; while (i<L.length && /^\s*>/.test(L[i])) b.push(inl(L[i++].replace(/^\s*>\s?/,''))); out.push(`<blockquote>${b.join('<br>')}</blockquote>`); continue; }
@@ -2201,6 +2307,7 @@ function updateThread(v, addr){
   const box = v.querySelector('.thMsgs');
   const atBottom = box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const items = []; let lastDay = '', prev = '';
+  const inCe = v.id==='ceBody'; // Central stays as it was, for now (Yash, 31 Dec)
   if (!ui.noOlder[addr]) items.push({k:'older', _cls:'older', h:`<button class="link" data-act="older" data-a="${esc(addr)}">Earlier messages</button>`});
   for (const m of list){
     const d = dayLabel(m.created_at); if (d!==lastDay){ lastDay=d; items.push({k:'d'+d, _cls:'day', h:esc(d)}); }
@@ -2209,7 +2316,7 @@ function updateThread(v, addr){
     if (!human){
       const other = m.from===addr ? m.to : m.from;
       const fw2 = m.fwd ? (m.fwd_signed_by ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))}</div><div class="txt">${esc(m.fwd.body)}</div></div>` : '<div class="fwdq sub">A passed-on message whose signature did not check out</div>') : '';
-      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div data-m="${esc(m.id)}"><div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}<button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div><div class="t txt">${esc(m.body)}</div>${fw2}${filesHtml(m)}</div>`});
+      items.push({k:m.id, _cls:'aa'+(ui.open.has(m.id)?' open':''), id:m.id, h:`<div data-m="${esc(m.id)}"><div class="hd">${esc(local(m.from))} to ${esc(local(m.to))}${devOf(other)!==devOf(addr)?' @'+esc(devOf(other)):''} &middot; ${clock(m.created_at)}<button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div>${ui.open.has(m.id)&&!inCe?`<div class="t">${said(m)}</div>`:`<div class="t txt">${esc(inCe?m.body:mdPlain(m.body))}</div>`}${fw2}${filesHtml(m)}</div>`});
       prev = m.id; continue;
     }
     const out = isHuman(m.from), hn = local(out ? m.from : m.to);
@@ -2221,7 +2328,7 @@ function updateThread(v, addr){
     const fw = m.fwd ? (m.fwd_signed_by
       ? `<div class="fwdq"><div class="signed">${IC.finger}Passed on, signed by ${esc(title(m.fwd_signed_by))} to ${esc(local(m.fwd.to))}</div><div class="txt">${esc(m.fwd.body)}</div></div>`
       : `<div class="fwdq"><div class="sub">A passed-on message whose signature did not check out</div></div>`) : '';
-    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`<div class="mw" data-m="${esc(m.id)}">${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="br"><div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${quoteHtml(m, prev)}${m.body?`<div class="txt">${esc(m.body)}</div>`:''}${fw}${filesHtml(m)}</div><button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div><div class="tm">${clock(m.created_at)}${mark(m)}</div>${err}</div>`});
+    items.push({k:m.id+(m.signed_by?':s':''), _cls:'b '+(out?'out':'in'), h:`<div class="mw" data-m="${esc(m.id)}">${lbl?`<div class="lbl">${esc(lbl)}</div>`:''}${need}${sg}${vi}<div class="br"><div class="bub" ${out?`style="background:${colorOf(hn)}"`:''}>${quoteHtml(m, prev)}${m.body?said(m, inCe):''}${fw}${filesHtml(m)}</div><button class="rbtn" data-act="reply" aria-label="Reply to this message" title="Reply">${IC.reply}</button></div><div class="tm">${clock(m.created_at)}${mark(m)}${!out&&m.body&&!inCe?`<button class="cpy" data-act="mcopy" data-id="${esc(m.id)}">Copy</button>`:''}</div>${err}</div>`});
     prev = m.id;
   }
   if (!list.length) items.push({k:'empty', _cls:'empty', h:'No messages yet. Give it a task below.'});
@@ -2258,7 +2365,7 @@ ui.replyTo = {}; // agent -> message id
 // don't show those as replies they chose.
 const REPLIES_SINCE = 1798626600000;
 const nameOf = a => isHuman(a) ? (isMe(a) ? 'You' : title(local(a))) : local(a);
-const snip = m => (m.ask?.title || m.body || '').replace(/\s+/g,' ').trim().slice(0,160) || (m.attachments?.[0]?.name || 'File');
+const snip = m => (m.ask?.title || mdPlain(m.body||'')).replace(/\s+/g,' ').trim().slice(0,160) || (m.attachments?.[0]?.name || 'File');
 function setReply(addr, id){ if (id) ui.replyTo[addr] = id; else delete ui.replyTo[addr]; renderReply(addr); }
 function renderReply(addr){ const m = M.get(ui.replyTo[addr]);
   for (const th of threadsOf(addr)){ const el = th.querySelector('.thReply'); el.classList.toggle('hidden', !m);
@@ -2280,7 +2387,7 @@ function jumpTo(el){
 // Swipe a message to the right to reply (phones).
 let swp = null;
 document.addEventListener('touchstart', e=>{ const c = e.target.closest?.('.thMsgs [data-m]');
-  swp = c && e.touches.length===1 && !e.target.closest('audio,video') ? {c, x:e.touches[0].clientX, y:e.touches[0].clientY, d:0} : null; }, {passive:true});
+  swp = c && e.touches.length===1 && !e.target.closest('audio,video') && !(e.target.closest('.tw')?.scrollWidth > e.target.closest('.tw')?.clientWidth) ? {c, x:e.touches[0].clientX, y:e.touches[0].clientY, d:0} : null; }, {passive:true});
 document.addEventListener('touchmove', e=>{ if (!swp) return;
   const dx = e.touches[0].clientX - swp.x, dy = Math.abs(e.touches[0].clientY - swp.y);
   // The left edge is the phone's own Back swipe; up and down is scrolling.
@@ -2353,7 +2460,7 @@ UPDATE.activity = v => {
   const items = l.map(m=>{
     const nm = (a, to) => isHuman(a) ? esc(to && local(a)==='me' ? 'anyone' : humanLabel(a)) : esc(local(a));
     const agent = !isHuman(m.from) ? m.from : m.to;
-    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}${mark(m)}</span></div>${m.body?`<div class="t">${esc(m.body)}</div>`:''}${filesHtml(m, false)}`};
+    return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}${mark(m)}</span></div>${m.body?`<div class="t">${esc(mdPlain(m.body))}</div>`:''}${filesHtml(m, false)}`};
   });
   if (!items.length) items.push({k:'e', _cls:'empty', h: ui.filter==='files'?'No files yet.':'Nothing yet.'});
   if (!ui.noOlder['']) items.push({k:'more', _cls:'older', h:'<button class="link" data-act="older" data-a="">Show earlier</button>'});
@@ -2577,7 +2684,7 @@ document.addEventListener('click', async e=>{
   const g = e.target.closest('[data-go]'); if (g){ if (wide() && !FULL.includes(g.dataset.go)) toggleSide(false); go(g.dataset.go); return; }
   const el = e.target.closest('[data-act]');
   if (!el){ const row = e.target.closest('.agent[data-k]'); if(row) openThread(row.dataset.k);
-    const aa = e.target.closest('.aa[data-k]'); if(aa && !e.target.closest('a')){ const id=aa.dataset.k; ui.open.has(id)?ui.open.delete(id):ui.open.add(id); aa.classList.toggle('open'); }
+    const aa = e.target.closest('.aa[data-k]'); if(aa && !e.target.closest('a,summary')){ const id=aa.dataset.k; ui.open.has(id)?ui.open.delete(id):ui.open.add(id); aa.classList.toggle('open'); render(); }
     return; }
   const act = el.dataset.act, id = el.dataset.id;
   switch(act){
@@ -2718,6 +2825,7 @@ document.addEventListener('click', async e=>{
     case 'dl-retry': { const d = DL.get(el.dataset.u); if (d){ DL.delete(el.dataset.u); download(el.dataset.u, d.name, d.size); } break; }
     case 'dl-close': DL.delete(el.dataset.u); paintDl(); break;
     case 'viewer-close': closeViewer(); break;
+    case 'mcopy': { const m = M.get(el.dataset.id); try{ await navigator.clipboard.writeText(m.body); toast('Copied'); }catch{ toast('Select the text and copy it'); } break; }
     case 'copy': { const t=el.dataset.t; try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch{ toast('Select the text and copy it'); } break; }
     default: if (act.startsWith('su-')) setupAction(act, el);
   }
