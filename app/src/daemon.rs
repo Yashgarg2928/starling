@@ -627,6 +627,39 @@ impl Daemon {
         self.broadcast(Frame::Queue { items }).await;
     }
 
+    /// A file of the studio map, from the laptop that feeds it: streamed as it's read, and
+    /// not kept here.
+    pub async fn studio_file(&self, project: &str, file: &str, range: Option<&str>) -> Result<(crate::studio::FileHead, Box<dyn tokio::io::AsyncRead + Send + Unpin>)> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+        let dev = crate::studio::feeder(&self.store)?;
+        if dev == self.name {
+            let (h, f) = crate::studio::open_file(&self.store, project, file, range).await?;
+            return Ok((h, Box::new(f)));
+        }
+        let m = self.store.member_by_name(&dev)?.filter(|m| !m.revoked).ok_or_else(|| anyhow!("{dev} is not in the mesh"))?;
+        let ask = serde_json::to_string(&Frame::StudioFile { project: project.into(), file: file.into(), range: range.map(String::from) })?;
+        let open = async {
+            let conn = self.conn(m.id.parse()?).await?;
+            let (mut send, recv) = conn.open_bi().await?;
+            send.write_all(ask.as_bytes()).await?;
+            send.finish()?;
+            let mut r = tokio::io::BufReader::new(recv);
+            let mut line = String::new();
+            (&mut r).take(64 * 1024).read_line(&mut line).await?;
+            anyhow::Ok((serde_json::from_str::<crate::studio::FileHead>(&line)?, r))
+        };
+        let (h, r) = tokio::time::timeout(Duration::from_secs(25), open)
+            .await
+            .map_err(|_| anyhow!("{dev} isn't reachable right now"))?
+            .with_context(|| format!("{dev} isn't reachable right now"))?;
+        if !h.ok {
+            let e = h.error.unwrap_or_default();
+            bail!("{}", if e.starts_with("bad frame") { format!("{dev} needs a newer Starling to open files") } else { e });
+        }
+        let n = h.count;
+        Ok((h, Box::new(r.take(n))))
+    }
+
     /// Studio map records that just changed here.
     pub async fn push_studio(&self, items: Vec<crate::studio::Rec>) {
         self.broadcast(Frame::Studio { items }).await;
@@ -2101,6 +2134,8 @@ impl Daemon {
                     self.store.task_put(t).ok();
                 }
             }
+            // Answered with a stream, where frames arrive (MsgHandler).
+            Frame::StudioFile { .. } => bail!("not here"),
             Frame::StudioIndex { list } => {
                 let batches = crate::studio::newer_than(&self.store, &list);
                 if !batches.is_empty() {
@@ -2226,6 +2261,21 @@ impl ProtocolHandler for MsgHandler {
             tokio::spawn(async move {
                 let resp = match recv.read_to_end(MAX_FRAME).await {
                     Ok(bytes) => match serde_json::from_slice::<Frame>(&bytes) {
+                        Ok(Frame::StudioFile { project, file, range }) => {
+                            let (head, body) = match crate::studio::open_file(&d.store, &project, &file, range.as_deref()).await {
+                                Ok((h, f)) => (h, Some(f)),
+                                Err(e) => (crate::studio::FileHead { error: Some(format!("{e:#}")), ..Default::default() }, None),
+                            };
+                            let Ok(mut line) = serde_json::to_vec(&head) else { return };
+                            line.push(b'\n');
+                            if send.write_all(&line).await.is_ok()
+                                && let Some(mut f) = body
+                            {
+                                let _ = tokio::io::copy(&mut f, &mut send).await;
+                            }
+                            let _ = send.finish();
+                            return;
+                        }
                         Ok(frame) => match d.handle_frame(&member, frame).await {
                             Ok(()) => FrameResp { ok: true, error: None },
                             Err(e) => FrameResp { ok: false, error: Some(format!("{e:#}")) },

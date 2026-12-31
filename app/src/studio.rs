@@ -5,8 +5,14 @@
 //! records that changed (or went away) are saved and sent to the other laptops. Records sync
 //! like queue tasks (see queue.rs): a short index every 20 s, newest change wins.
 
+//!
+//! Files: a project lists its files (id, label, path) and each stage the ids it takes in and
+//! makes. The laptop that pushes keeps, in its own database only, which file each id stands
+//! for; other laptops ask it for (project, id), never for a path, and it streams the file.
+
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -28,9 +34,18 @@ const KINDS: [(&str, &str); 6] = [
 ];
 /// The record that says who pushed last, and when.
 const FEED: &str = "feed/last";
-const MAX_REC: usize = 100 * 1024;
+const MAX_REC: usize = 250 * 1024;
 const MAX_RECS: usize = 5000;
 /// Deletions are forgotten after this long.
+/// Setting: the files this laptop may serve, {"<project>/<file id>": "<real path>"}. Never synced.
+const SERVES: &str = "studio_files";
+/// Setting: the folder they must be in.
+const ROOT: &str = "studio_files_root";
+/// What can be opened from the map.
+const TYPES: [&str; 24] = [
+    "md", "txt", "json", "csv", "srt", "vtt", "pdf", "png", "jpg", "jpeg", "gif", "webp", "avif", "mp3", "wav", "m4a", "aac", "ogg", "opus",
+    "flac", "mp4", "m4v", "mov", "webm",
+];
 const KEEP_DELETED: i64 = 30 * 86_400_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -285,8 +300,157 @@ fn apply(store: &Store, state: &Value, device: &str, take_over: bool) -> Result<
     Ok((changed, json!({"added": added, "updated": updated, "removed": removed, "total": new.len(), "warnings": warnings})))
 }
 
+/// The real path of a listed file, if it may be served: inside `root` once links are
+/// followed, a type people open, and nothing hidden or named like a secret.
+fn servable(root: &Path, rel: &str) -> std::result::Result<PathBuf, &'static str> {
+    let rel = rel.replace('\\', "/");
+    if rel.is_empty() || rel.starts_with('/') || rel.contains(':') || rel.split('/').any(|c| c == "..") {
+        return Err("the path must be inside the files folder");
+    }
+    let real = root.join(&rel).canonicalize().map_err(|_| "not found")?;
+    // Checked on the real path too, so a link can't lead to something hidden or outside.
+    let inside = real.strip_prefix(root).map_err(|_| "it is outside the files folder")?;
+    for part in inside.iter().map(|c| c.to_string_lossy().to_lowercase()).chain(rel.split('/').map(|c| c.to_lowercase())) {
+        if part.starts_with('.') {
+            return Err("hidden files are never shown");
+        }
+        if ["cookie", "credential", "secret", "token", "password"].iter().any(|w| part.contains(w)) {
+            return Err("its name looks like it holds a secret");
+        }
+    }
+    let ext = real.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !TYPES.contains(&ext.as_str()) {
+        return Err("this type can't be opened");
+    }
+    if !real.is_file() {
+        return Err("not a file");
+    }
+    Ok(real)
+}
+
+/// Fill in each listed file from the disk (size, time, whether it can be opened), and return
+/// what this laptop may serve.
+fn list_files(state: &mut Value, root: Option<&Path>, warn: &mut Vec<String>) -> serde_json::Map<String, Value> {
+    let mut serves = serde_json::Map::new();
+    for p in state["projects"].as_array_mut().into_iter().flatten() {
+        let pid = st(p, "id").to_string();
+        let mut ids = HashSet::new();
+        if let Some(files) = p["files"].as_array_mut() {
+            files.retain(|f| {
+                let ok = f.is_object() && good_id(st(f, "id")) && ids.insert(st(f, "id").to_string());
+                if !ok {
+                    warn.push(format!("project {pid}: a file's id is bad or there twice: {}", f["id"]));
+                }
+                ok
+            });
+            for f in files.iter_mut() {
+                let (fid, rel) = (st(f, "id").to_string(), st(f, "path").to_string());
+                f["open"] = json!(false);
+                let Some(root) = root.filter(|_| !rel.is_empty()) else { continue };
+                match servable(root, &rel) {
+                    Ok(real) => {
+                        let meta = std::fs::metadata(&real).ok();
+                        let at = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                        f["open"] = json!(true);
+                        f["size"] = json!(meta.map(|m| m.len()).unwrap_or(0));
+                        f["updated_at"] = json!(at.map(|t| t.as_millis() as i64).unwrap_or(0));
+                        serves.insert(format!("{pid}/{fid}"), json!(real.to_string_lossy()));
+                    }
+                    Err(e) => warn.push(format!("project {pid}, file {fid}: {e}")),
+                }
+            }
+        } else if let Some(o) = p.as_object_mut() {
+            o.remove("files");
+        }
+        for s in p["stages"].as_array_mut().into_iter().flatten() {
+            let sid = st(s, "id").to_string();
+            for k in ["inputs", "outputs"] {
+                if let Some(l) = s[k].as_array_mut() {
+                    l.retain(|x| {
+                        let ok = x.as_str().is_some_and(|x| ids.contains(x));
+                        if !ok {
+                            warn.push(format!("project {pid}, stage {sid}: {k} has no file {x}"));
+                        }
+                        ok
+                    });
+                }
+            }
+        }
+    }
+    serves
+}
+
+/// What a laptop answers before a file's bytes: one line of JSON.
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct FileHead {
+    pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    /// The whole file's size, and the part that follows: `count` bytes from `start`.
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub start: u64,
+    #[serde(default)]
+    pub count: u64,
+    /// A part was asked for (an HTTP Range).
+    #[serde(default)]
+    pub partial: bool,
+}
+
+/// Open a file this laptop listed in its own last push. Everything is checked again: the
+/// file may have been replaced by a link since.
+pub async fn open_file(store: &Store, project: &str, file: &str, range: Option<&str>) -> Result<(FileHead, tokio::io::Take<tokio::fs::File>)> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let serves: Value = store.get(SERVES)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let (Some(path), Some(root)) = (serves[format!("{project}/{file}")].as_str(), store.get(ROOT)?) else { bail!("no such file in the studio") };
+    let root = PathBuf::from(root);
+    let rel = Path::new(path).strip_prefix(&root).map_err(|_| anyhow!("no such file in the studio"))?;
+    let real = servable(&root, &rel.to_string_lossy()).map_err(|e| anyhow!("can't open this file: {e}"))?;
+    let mut f = tokio::fs::File::open(&real).await?;
+    let size = f.metadata().await?.len();
+    let part = match range {
+        Some(r) if size > 0 => Some(crate::console::parse_range(r, size).ok_or_else(|| anyhow!("bad range"))?),
+        _ => None,
+    };
+    let (start, end) = part.unwrap_or((0, size.saturating_sub(1)));
+    let count = if size == 0 { 0 } else { end - start + 1 };
+    if start > 0 {
+        f.seek(std::io::SeekFrom::Start(start)).await?;
+    }
+    let name = real.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Ok((FileHead { ok: true, error: None, name, size, start, count, partial: part.is_some() }, f.take(count)))
+}
+
+/// The laptop that feeds the map (and has its files).
+pub fn feeder(store: &Store) -> Result<String> {
+    let rows = store.studio_rows()?;
+    rows.iter().find(|r| r.id == FEED).map(|r| st(&r.item, "device").to_string()).ok_or_else(|| anyhow!("no studio data yet"))
+}
+
 pub async fn push(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
-    let (changed, out) = apply(&d.store, &p["state"], &d.name, p["take_over"].as_bool() == Some(true))?;
+    let mut state = p["state"].clone();
+    let root = match st(p, "files") {
+        "" => None,
+        r => {
+            let root = Path::new(r).canonicalize().map_err(|_| anyhow!("no folder {r}"))?;
+            if !root.is_dir() || root.parent().is_none() {
+                bail!("--files must be a folder, and not a whole disk");
+            }
+            Some(root)
+        }
+    };
+    let mut file_warnings = vec![];
+    let serves = list_files(&mut state, root.as_deref(), &mut file_warnings);
+    let (changed, mut out) = apply(&d.store, &state, &d.name, p["take_over"].as_bool() == Some(true))?;
+    d.store.set(ROOT, &root.map(|r| r.to_string_lossy().to_string()).unwrap_or_default())?;
+    d.store.set(SERVES, &serde_json::to_string(&serves)?)?;
+    out["files"] = json!(serves.len());
+    if let Some(w) = out["warnings"].as_array_mut() {
+        w.extend(file_warnings.into_iter().map(Value::from));
+    }
     for b in batches(changed) {
         d.push_studio(b).await;
     }
@@ -393,5 +557,52 @@ mod tests {
         assert!(m["agent/w1"]["project_id"].is_null() && m["agent/w1"]["stage_id"].is_null());
         assert_eq!(m["project/p"]["stages"][1]["after"], json!(["s1"]));
         assert_eq!(w.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn only_listed_files_inside_the_folder_are_served() {
+        use tokio::io::AsyncReadExt;
+        let base = std::env::temp_dir().join(format!("starling-studio-files-{}", ulid::Ulid::generate()));
+        let root = base.join("films");
+        std::fs::create_dir_all(root.join("a/.git")).unwrap();
+        for (f, t) in [("a/story.md", "0123456789"), ("a/unlisted.md", "x"), ("a/.git/x.md", "x"), ("a/api-token.txt", "x"), ("a/run.exe", "x"), ("../outside.md", "x")] {
+            std::fs::write(root.join(f), t).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("outside.md"), root.join("a/link.md")).unwrap();
+        for bad in ["../outside.md", "/etc/hosts", "a/../../outside.md", "a/.git/x.md", "a/api-token.txt", "a/run.exe", "a", "a/none.md", "C:/x.md", "a/link.md", ""] {
+            assert!(servable(&root, bad).is_err(), "{bad}");
+        }
+        assert!(servable(&root, "a\\story.md").is_ok()); // Windows slashes
+
+        let mut f = file();
+        f["projects"][0]["files"] = json!([{"id": "story", "label": "Story", "path": "a/story.md"}, {"id": "out", "path": "../outside.md"}, {"id": "box", "note": "on the box"}]);
+        f["projects"][0]["stages"][0]["outputs"] = json!(["story", "gone"]);
+        let mut w = vec![];
+        let serves = list_files(&mut f, Some(&root), &mut w);
+        assert_eq!((serves.len(), w.len()), (1, 2));
+        let l = &f["projects"][0]["files"];
+        assert_eq!((l[0]["open"].as_bool(), l[0]["size"].as_i64(), l[1]["open"].as_bool(), l[2]["open"].as_bool()), (Some(true), Some(10), Some(false), Some(false)));
+        assert_eq!(f["projects"][0]["stages"][0]["outputs"], json!(["story"]));
+
+        let s = store();
+        s.set(ROOT, &root.to_string_lossy()).unwrap();
+        s.set(SERVES, &serde_json::to_string(&serves).unwrap()).unwrap();
+        let (h, mut r) = open_file(&s, "p", "story", Some("bytes=2-4")).await.unwrap();
+        let mut t = String::new();
+        r.read_to_string(&mut t).await.unwrap();
+        assert_eq!((t.as_str(), h.size, h.start, h.count, h.partial), ("234", 10, 2, 3, true));
+        assert_eq!(open_file(&s, "p", "story", None).await.unwrap().0.count, 10);
+        assert!(open_file(&s, "p", "out", None).await.is_err());
+        assert!(open_file(&s, "p", "../outside", None).await.is_err());
+        // A listed file swapped for a link out of the folder is refused.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(root.join("a/story.md")).unwrap();
+            std::os::unix::fs::symlink(base.join("outside.md"), root.join("a/story.md")).unwrap();
+            assert!(open_file(&s, "p", "story", None).await.is_err());
+        }
+        std::fs::remove_dir_all(&base).ok();
     }
 }

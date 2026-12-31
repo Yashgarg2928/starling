@@ -81,6 +81,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/mind", get(mind_get).post(mind_post))
         .route("/api/queue", post(queue_post))
         .route("/api/studio", get(studio_get))
+        .route("/api/studio/file", get(studio_file))
         .route("/api/mind/file", get(mind_file))
         // Without the service worker (not installed yet) a share lands here: just open the app.
         .route("/share-target", post(|| async { (StatusCode::SEE_OTHER, [(header::LOCATION, "./")]) }))
@@ -518,7 +519,7 @@ async fn file(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, 
 }
 
 /// One byte range from a Range header ("bytes=a-b", "bytes=a-", "bytes=-n"), clamped to the file.
-fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
+pub(crate) fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
     let spec = h.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
     let (a, b) = spec.split_once('-')?;
     if len == 0 {
@@ -1179,6 +1180,43 @@ async fn queue_post(State(d): State<Arc<Daemon>>, method: Method, headers: Heade
         return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
     }
     Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
+}
+
+#[derive(Deserialize)]
+struct StudioFileQ {
+    project: String,
+    file: String,
+}
+
+/// A file listed in the studio map, streamed from the laptop that has it.
+async fn studio_file(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<StudioFileQ>) -> Result<Response, ApiErr> {
+    check(&d, &method, &headers)?;
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (h, body) = d.studio_file(&q.project, &q.file, range).await.map_err(|e| {
+        let m = format!("{e:#}");
+        (if m == "bad range" { StatusCode::RANGE_NOT_SATISFIABLE } else { StatusCode::NOT_FOUND }, m)
+    })?;
+    let safe: String = h.name.chars().filter(|c| c.is_ascii() && !c.is_control() && !"\"\\".contains(*c)).collect();
+    let mut res = (
+        if h.partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK },
+        [
+            (header::CONTENT_TYPE, mime(&h.name).to_string()),
+            (header::CONTENT_LENGTH, h.count.to_string()),
+            (header::ACCEPT_RANGES, "bytes".to_string()),
+            (header::CACHE_CONTROL, "no-cache".to_string()),
+            (header::CONTENT_DISPOSITION, format!("inline; filename=\"{safe}\"")),
+            // Never let a file run as a page on the console's origin.
+            (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        Body::from_stream(tokio_util::io::ReaderStream::new(body)),
+    )
+        .into_response();
+    if h.partial {
+        let r = format!("bytes {}-{}/{}", h.start, h.start + h.count - 1, h.size);
+        res.headers_mut().insert(header::CONTENT_RANGE, r.parse().map_err(|e: header::InvalidHeaderValue| err(e.into()))?);
+    }
+    Ok(res)
 }
 
 /// The studio map (read only here: it is fed by `starling studio push`).

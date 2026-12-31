@@ -9,7 +9,7 @@ pub const PAIR_ALPN: &[u8] = b"starling/pair/1";
 
 /// Revision of the console this build serves. Bump it when the console changes: the phone
 /// relay serves the page from the laptop with the highest one.
-pub const CONSOLE_REV: u32 = 20;
+pub const CONSOLE_REV: u32 = 21;
 
 /// Max size of a frame on the wire (message bodies are capped separately).
 pub const MAX_FRAME: usize = 1024 * 1024;
@@ -221,6 +221,9 @@ pub enum Frame {
     StudioIndex { list: Vec<(String, i64)> },
     /// Studio map records that changed, or that a peer is missing. The newest change wins.
     Studio { items: Vec<crate::studio::Rec> },
+    /// Send me a file of the studio map that you listed (by id, never a path). Answered with
+    /// one line of JSON (studio::FileHead) and then the bytes.
+    StudioFile { project: String, file: String, #[serde(default)] range: Option<String> },
 }
 
 /// A key a human's device (an Apple Shortcut, say) uses to send messages from other apps'

@@ -497,6 +497,31 @@ button.strow:hover{background:var(--s2)}
 .ststep.next .t,.ststep.skipped .t{color:var(--dim);font-weight:500}
 .ststep .d{color:var(--dim);font-size:13px;overflow-wrap:anywhere}
 .stback{color:var(--dim);font-weight:600;font-size:13.5px;height:32px;margin:-4px 0 4px}
+.stseg{display:flex;gap:6px;margin:18px 0 12px}
+.stseg button{flex:1;height:34px;border-radius:9px;background:var(--s1);color:var(--dim);font-weight:600;font-size:13.5px}
+.stseg button.on{background:var(--s3);color:var(--text)}
+.stio{display:inline-flex;align-items:center;gap:5px;height:28px;color:var(--dim);font-size:13px;font-weight:600}
+.stio:hover{color:var(--text)}
+.stio svg{width:13px;height:13px;transition:transform .12s}
+.stio.open svg{transform:rotate(90deg)}
+.stiol{font-size:12px;font-weight:600;color:var(--dim);margin:6px 0 4px}
+.stfile{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:10px;background:var(--s1);margin-bottom:5px;font-size:13.5px}
+.stfile:not(.no):hover{background:var(--s2)}
+.stfile .ic{width:18px;height:18px;color:var(--dim)}
+.stfile .fn{flex:1;min-width:0}
+.stfile .fn b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stfile .fn span{display:block;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
+.stfile.no b{color:var(--dim)}
+.doc{padding:4px 20px 24px;font-size:15px;line-height:1.6;overflow-wrap:anywhere}
+.doc .dmeta{display:flex;align-items:center;gap:10px;color:var(--dim);font-size:13px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.doc .dmeta span{flex:1;min-width:0}
+.doc .dmeta a{color:var(--text);font-weight:600}
+.doc h1,.doc h2,.doc h3,.doc h4{line-height:1.3;margin:22px 0 8px} .doc h1{font-size:22px} .doc h2{font-size:18px} .doc h3{font-size:16px} .doc h4{font-size:15px}
+.doc p{margin:0 0 12px} .doc ul,.doc ol{margin:0 0 12px;padding-left:22px} .doc li{margin:3px 0}
+.doc blockquote{margin:0 0 12px;padding-left:12px;border-left:2px solid var(--faint);color:var(--dim)}
+.doc pre{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 12px} .doc .code{background:var(--s1);border-radius:10px;padding:12px}
+.doc a{text-decoration:underline} .doc hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+.doc .tw{overflow-x:auto;margin:0 0 12px} .doc table{border-collapse:collapse;font-size:14px} .doc th,.doc td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
 .sttabs{display:none}
 @media (max-width:899px){
   .stbar{gap:6px;padding:0 8px} .stbar .stfeed{flex:1}
@@ -591,7 +616,7 @@ svg.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke
 </div></div>
 
 <!-- Shown instead of a blank page while the first load hasn't arrived (or keeps failing). -->
-<svg id="icons" width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-needs" viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-6.2L8.5 20.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z"/><path d="M12 7.8v3.7M12 14v.01"/></symbol><symbol id="i-agents" viewBox="0 0 24 24"><rect x="4.5" y="8" width="15" height="11.5" rx="3.5"/><path d="M12 8V5.3M9.2 12.8v1.8M14.8 12.8v1.8M2.5 12.5v2.8M21.5 12.5v2.8"/><circle cx="12" cy="4" r="1.3"/></symbol><symbol id="i-queue" viewBox="0 0 24 24"><path d="M5.5 18.5V6M2.8 8.7L5.5 6l2.7 2.7M12 6.5h9M12 12h7M12 17.5h4.5"/></symbol><symbol id="i-studio" viewBox="0 0 24 24"><rect x="2.5" y="9.5" width="6.5" height="5" rx="1.5"/><rect x="15" y="3.5" width="6.5" height="5" rx="1.5"/><rect x="15" y="15.5" width="6.5" height="5" rx="1.5"/><path d="M9 12h3M15 6h-1.5A1.5 1.5 0 0 0 12 7.5v9a1.5 1.5 0 0 0 1.5 1.5H15"/></symbol><symbol id="i-mind" viewBox="0 0 24 24"><path d="M12 3a6.5 6.5 0 0 0-4.1 11.55c.75.62 1.1 1.4 1.1 2.45h6c0-1.05.35-1.83 1.1-2.45A6.5 6.5 0 0 0 12 3zM9.5 20.5h5M12 17v-4.5M9.8 10.7L12 12.5l2.2-1.8"/></symbol><symbol id="i-central" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M17.9 5.9A8.5 8.5 0 1 0 20.5 12"/><circle cx="19.6" cy="8" r="1.2"/></symbol><symbol id="i-activity" viewBox="0 0 24 24"><path d="M4.2 9.5A8.2 8.2 0 1 1 4 13.5M4 4.8v4.7h4.7M12 8v4.3l3 1.8"/></symbol><symbol id="i-setup" viewBox="0 0 24 24"><path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.8 18.5h2.4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/></symbol><symbol id="i-sign" viewBox="0 0 24 24"><path d="M12 11v3.5c0 2-.6 3.9-1.7 5.5M8.6 9.2A3.5 3.5 0 0 1 15.5 11v2.5c0 1.6-.2 3.1-.7 4.6M5.6 7.4A7 7 0 0 1 19 11v2c0 .9 0 1.8-.2 2.7M5 11v2.5c0 1.3-.3 2.5-.8 3.6"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7l4-3.5L16 7M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5"/></symbol><symbol id="i-fold" viewBox="0 0 24 24"><path d="M13 7l-5 5 5 5M19 7l-5 5 5 5"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol></svg>
+<svg id="icons" width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-needs" viewBox="0 0 24 24"><path d="M5 4.5h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-6.2L8.5 20.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z"/><path d="M12 7.8v3.7M12 14v.01"/></symbol><symbol id="i-agents" viewBox="0 0 24 24"><rect x="4.5" y="8" width="15" height="11.5" rx="3.5"/><path d="M12 8V5.3M9.2 12.8v1.8M14.8 12.8v1.8M2.5 12.5v2.8M21.5 12.5v2.8"/><circle cx="12" cy="4" r="1.3"/></symbol><symbol id="i-queue" viewBox="0 0 24 24"><path d="M5.5 18.5V6M2.8 8.7L5.5 6l2.7 2.7M12 6.5h9M12 12h7M12 17.5h4.5"/></symbol><symbol id="i-studio" viewBox="0 0 24 24"><rect x="2.5" y="9.5" width="6.5" height="5" rx="1.5"/><rect x="15" y="3.5" width="6.5" height="5" rx="1.5"/><rect x="15" y="15.5" width="6.5" height="5" rx="1.5"/><path d="M9 12h3M15 6h-1.5A1.5 1.5 0 0 0 12 7.5v9a1.5 1.5 0 0 0 1.5 1.5H15"/></symbol><symbol id="i-mind" viewBox="0 0 24 24"><path d="M12 3a6.5 6.5 0 0 0-4.1 11.55c.75.62 1.1 1.4 1.1 2.45h6c0-1.05.35-1.83 1.1-2.45A6.5 6.5 0 0 0 12 3zM9.5 20.5h5M12 17v-4.5M9.8 10.7L12 12.5l2.2-1.8"/></symbol><symbol id="i-central" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M17.9 5.9A8.5 8.5 0 1 0 20.5 12"/><circle cx="19.6" cy="8" r="1.2"/></symbol><symbol id="i-activity" viewBox="0 0 24 24"><path d="M4.2 9.5A8.2 8.2 0 1 1 4 13.5M4 4.8v4.7h4.7M12 8v4.3l3 1.8"/></symbol><symbol id="i-setup" viewBox="0 0 24 24"><path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.8 18.5h2.4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.8h4"/></symbol><symbol id="i-sign" viewBox="0 0 24 24"><path d="M12 11v3.5c0 2-.6 3.9-1.7 5.5M8.6 9.2A3.5 3.5 0 0 1 15.5 11v2.5c0 1.6-.2 3.1-.7 4.6M5.6 7.4A7 7 0 0 1 19 11v2c0 .9 0 1.8-.2 2.7M5 11v2.5c0 1.3-.3 2.5-.8 3.6"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7l4-3.5L16 7M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5"/></symbol><symbol id="i-fold" viewBox="0 0 24 24"><path d="M13 7l-5 5 5 5M19 7l-5 5 5 5"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H7a1.5 1.5 0 0 0-1.5 1.5v15A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V7.5zM14 3v4.5h4.5M9 12.5h6M9 16.5h4"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 3.5 2.5L16 12l4.5 4"/></symbol><symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10.5 9.200v5.600l4.5-2.800z"/></symbol></svg>
 <div id="conn"><div class="box">
   <h1>Starling</h1>
   <div class="sub" id="connTxt">Connecting to your laptop...</div>
@@ -958,7 +983,7 @@ function render(){
 }
 // Setup and Activity open from the profile in a window over whatever is on screen. On wide
 // screens it can be dragged by its title bar; on phones it fills the screen.
-const FLOATS = {setup:'Setup', activity:'Activity'};
+const FLOATS = {setup:'Setup', activity:'Activity', get file(){ return ui.file?.label || 'File'; }};
 let floatOn = null, floatAt = null;
 function renderFloat(){
   if (ui.float==='setup' && !S.me.admin) ui.float = null;
@@ -1634,7 +1659,7 @@ async function mdSendGo(btn){
 // ============ studio map ============
 // Departments, teams, devices, agents and projects, all from data (studio.rs). Nothing about
 // the studio is written here: a new department or device shows up when it is in the feed.
-const SD = {d:null, sig:'', proj:'', team:'', tab:'projects', f:{type:'', dept:'', dev:'', st:''}, x:0, y:0, z:1, moved:false, lay:null, err:''};
+const SD = {ptab:'steps', io:new Map(), d:null, sig:'', proj:'', team:'', tab:'projects', f:{type:'', dept:'', dev:'', st:''}, x:0, y:0, z:1, moved:false, lay:null, err:''};
 const STN = {done:'Done', active:'Working', blocked:'Blocked', next:'Next', skipped:'Skipped'};
 const STP = {active:'Active', paused:'Paused', done:'Done', cancelled:'Cancelled'};
 const STALE = 3*60000;
@@ -1786,6 +1811,82 @@ function stPan(m){
   m.addEventListener('click', e=>{ if (Date.now()-(m._drag||0)<200){ e.stopPropagation(); return; } if (!e.target.closest('button') && (SD.proj||SD.team)) stPick('',''); }, true);
 }
 
+// ---- a project's files: streamed from the laptop that has them when opened ----
+const stBase = f => String(f.path||f.label||f.id).split(/[\\/]/).pop();
+const stExt = f => (stBase(f).match(/\.(\w+)$/)||[])[1]?.toLowerCase() || '';
+const STTEXT = ['md','txt','json','csv','srt','vtt'];
+const stKind = f => mediaKind(stBase(f)) || (STTEXT.includes(stExt(f)) ? 'text' : 'other');
+const stUrl = (p, f) => `${BASE}/api/studio/file?project=${encodeURIComponent(p.id)}&file=${encodeURIComponent(f.id)}&v=${+f.updated_at||0}`;
+const stFiles = (p, ids) => (ids||[]).map(i=>(p.files||[]).find(f=>f.id===i)).filter(Boolean);
+function stFileRow(p, f, from){
+  const k = stKind(f), u = stUrl(p, f), n = esc(stBase(f)), ic = `<svg class="ic"><use href="#i-${{image:'image',audio:'audio',video:'video'}[k]||'doc'}"/></svg>`;
+  const sub = [from, f.note, f.open ? size(f.size||0) : f.path ? 'Can\'t be opened yet' : '', f.open && f.updated_at ? (ago(f.updated_at)+' ago').replace('now ago','just now') : ''].filter(Boolean).join(' · ');
+  const in_ = `${ic}<span class="fn"><b>${esc(f.label||stBase(f))}</b>${sub?`<span>${esc(sub)}</span>`:''}</span>`;
+  if (!f.open) return `<div class="stfile no">${in_}</div>`;
+  if (k==='other') return `<a class="stfile" href="${esc(u)}" download="${n}" data-dl="${esc(u)}" data-dn="${n}" data-dz="${+f.size||0}">${in_}${IC.down.replace('<svg','<svg class="ic"')}</a>`;
+  return `<button class="stfile" data-act="st-file" data-p="${esc(p.id)}" data-id="${esc(f.id)}">${in_}</button>`;
+}
+function stIo(p, s){
+  const i = stFiles(p, s.inputs), o = stFiles(p, s.outputs); if (!i.length && !o.length) return '';
+  const key = p.id+'/'+s.id, open = SD.io.get(key) ?? s.state==='active';
+  const maker = f => { const m = stStages(p).find(x=>x.id!==s.id && (x.outputs||[]).includes(f.id)); return m ? 'from '+(m.name||m.id) : ''; };
+  return `<button class="stio${open?' open':''}" data-act="st-io" data-id="${esc(key)}" data-o="${open?1:''}">${[i.length&&stPlur(i.length,'input'), o.length&&stPlur(o.length,'output')].filter(Boolean).join(', ')}${IC.chev}</button>`
+    + (open ? (i.length?'<div class="stiol">Input</div>'+i.map(f=>stFileRow(p,f,maker(f))).join(''):'')+(o.length?'<div class="stiol">Output</div>'+o.map(f=>stFileRow(p,f)).join(''):'') : '');
+}
+function stAllFiles(p){
+  const seen = new Set(), out = [];
+  for (const s of stStages(p)){ const l = stFiles(p, s.outputs).filter(f=>!seen.has(f.id)); l.forEach(f=>seen.add(f.id)); if (l.length) out.push([s.name||s.id, l]); }
+  const rest = (p.files||[]).filter(f=>!seen.has(f.id)); if (rest.length) out.push([out.length?'Not made by a step':'Files', rest]);
+  return out.map(([n,l])=>`<h3>${esc(n)}</h3>`+l.map(f=>stFileRow(p,f)).join('')).join('') || '<div class="sub">No files yet.</div>';
+}
+function stOpenFile(pid, fid){
+  const p = stBy('projects', pid), f = p?.files?.find(x=>x.id===fid); if (!f?.open) return;
+  const k = stKind(f), u = stUrl(p, f);
+  if (k!=='text'){ openViewer(u, k, stBase(f), f.size); return; }
+  ui.file = {u, label:f.label||stBase(f), name:stBase(f), ext:stExt(f), size:+f.size||0, project:p.title}; ui.float = 'file'; floatOn = null; renderFloat();
+}
+MOUNT.file = v => {
+  const f = ui.file, n = esc(f.name);
+  v.innerHTML = `<div class="doc"><div class="dmeta"><span>${esc(f.project)} · ${n} · ${size(f.size)}</span><a href="${esc(f.u)}" download="${n}" data-dl="${esc(f.u)}" data-dn="${n}" data-dz="${f.size}">Download</a></div><div class="dbody sub">Opening...</div></div>`;
+  const box = v.querySelector('.dbody');
+  if (f.size > 2e6){ box.textContent = 'This file is too long to show here. Download it instead.'; return; }
+  const opts = {credentials:'same-origin', headers:{'X-Starling':'1'}}, dev = BASE && localStorage.getItem(DEV_KEY); if (dev) opts.headers['X-Starling-Device'] = dev;
+  fetch(f.u, opts).then(async r=>{ const t = await r.text(); if (!r.ok) throw new Error(t || 'It could not be opened'); if (ui.file!==f || !box.isConnected) return;
+    let h; if (f.ext==='md') h = mdHtml(t); else { let x = t; if (f.ext==='json') try{ x = JSON.stringify(JSON.parse(t), null, 2); }catch{} h = `<pre>${esc(x)}</pre>`; }
+    box.className = 'dbody'; box.innerHTML = t.trim() ? h : '<span class="sub">This file is empty.</span>';
+  }).catch(e=>{ if (box.isConnected) box.textContent = "Couldn't open it: " + e.message; });
+};
+UPDATE.file = () => {};
+// Markdown to HTML. Everything is escaped first; only the tags written here come out.
+function mdHtml(src){
+  const inl = t => { const keep = []; const put = h => '\u0001'+(keep.push(h)-1)+'\u0001';
+    t = esc(t.replace(/\u0001/g,'')).replace(/`([^`]+)`/g, (_,c)=>put(`<code>${c}</code>`))
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_,a,u)=>/^https?:\/\//.test(u) ? put(`<a href="${u}" target="_blank" rel="noopener noreferrer">`)+a+put('</a>') : a)
+      .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(^|[^\w*])\*([^*\s][^*]*)\*(?!\w)/g,'$1<i>$2</i>').replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g,'$1<i>$2</i>').replace(/~~(.+?)~~/g,'<s>$1</s>');
+    return t.replace(/\u0001(\d+)\u0001/g, (_,i)=>keep[i]); };
+  const L = src.replace(/\r/g,'').split('\n'), out = []; let i = 0, m;
+  if (L[0]==='---'){ const e = L.indexOf('---', 1); if (e>0){ out.push(`<pre class="code">${esc(L.slice(1,e).join('\n'))}</pre>`); i = e+1; } }
+  const hr = /^\s*([-*_])(\s*\1){2,}\s*$/, item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, row = l => l.trim().replace(/^\||\|$/g,'').split('|').map(c=>inl(c.trim()));
+  while (i < L.length){ const l = L[i];
+    if (!l.trim()){ i++; continue; }
+    if (m = l.match(/^\s*(```|~~~)/)){ const b = []; i++; while (i<L.length && !L[i].trim().startsWith(m[1])) b.push(L[i++]); i++; out.push(`<pre class="code">${esc(b.join('\n'))}</pre>`); continue; }
+    if (m = l.match(/^(#{1,6})\s+(.*?)\s*#*$/)){ const n = Math.min(4, m[1].length); out.push(`<h${n}>${inl(m[2])}</h${n}>`); i++; continue; }
+    if (hr.test(l)){ out.push('<hr>'); i++; continue; }
+    if (/^\s*>/.test(l)){ const b = []; while (i<L.length && /^\s*>/.test(L[i])) b.push(inl(L[i++].replace(/^\s*>\s?/,''))); out.push(`<blockquote>${b.join('<br>')}</blockquote>`); continue; }
+    if (l.includes('|') && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(L[i+1]||'')){ const h = row(l), b = []; i += 2; while (i<L.length && L[i].includes('|') && L[i].trim()) b.push(row(L[i++]));
+      out.push(`<div class="tw"><table><tr>${h.map(c=>`<th>${c}</th>`).join('')}</tr>${b.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`); continue; }
+    if (item.test(l)){ const st = []; let h = '';
+      while (i<L.length && !hr.test(L[i])){ if (m = L[i].match(item)){ const d = m[1].replace(/\t/g,'  ').length, tag = /\d/.test(m[2]) ? 'ol' : 'ul';
+            while (st.length && d < st[st.length-1].d) h += `</li></${st.pop().tag}>`;
+            if (!st.length || d > st[st.length-1].d+1){ h += tag==='ol' ? `<ol start="${parseInt(m[2])}">` : '<ul>'; st.push({d, tag}); } else h += '</li>';
+            h += '<li>'+inl(m[3].replace(/^\[ \]\s/,'To do: ').replace(/^\[x\]\s/i,'Done: ')); i++; }
+          else if (L[i].trim() && /^\s{2,}/.test(L[i])) h += ' '+inl(L[i++].trim()); else if (!L[i].trim() && item.test(L[i+1]||'')) i++; else break; }
+      while (st.length) h += `</li></${st.pop().tag}>`; out.push(h); continue; }
+    const b = []; do b.push(inl(L[i++])); while (i<L.length && L[i].trim() && !/^\s*(#{1,6}\s|>|```|~~~)/.test(L[i]) && !item.test(L[i]) && !hr.test(L[i])); out.push(`<p>${b.join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+
 // ---- the panel beside it ----
 function stPick(proj, team){ SD.proj = proj; SD.team = team; stRender(); $('stSide').scrollTop = 0; }
 function stAgent(a){ const s = stAg(a), dev = stBy('devices', a.device_id)?.name;
@@ -1808,9 +1909,10 @@ function stSide(){
       <div class="stbarp"><i style="width:${g.pct}%"></i></div><div class="sub" style="margin-top:5px">${g.n} of ${g.of} steps done</div>
       ${w.length?'<h3>Waiting on</h3>'+w.map(x=>`<div class="strow"><div class="t stwait">${esc(title(x.who||'Someone'))}</div><div class="d">${esc(x.what)}${x.since?` (${ago(x.since)})`:''}</div></div>`).join(''):''}
       <h3>Running now</h3>${run.length?Object.entries(teams).map(([t,l])=>`<div class="strow"><div class="t">${esc(stTeamName(t))} <span class="sub stok">${l.length} running</span></div>${l.map(a=>`<div class="d">${esc([a.name, stShort(stBy('devices',a.device_id)?.name||''), a.account].filter(Boolean).join(' · '))}${stAg(a).act?'<br>'+esc(stAg(a).act):''}</div>`).join('')}</div>`).join(''):`<div class="sub">No agent is working on this right now.</div>`}
-      <h3>Steps</h3>${stStages(p).map(s=>`<div class="ststep ${s.state}"><i class="s-${s.state}"></i><div class="t">${esc(s.name||s.id)}</div>
+      ${(p.files||[]).length?`<div class="stseg"><button class="${SD.ptab==='steps'?'on':''}" data-act="st-ptab" data-v="steps">Steps</button><button class="${SD.ptab==='files'?'on':''}" data-act="st-ptab" data-v="files">Files (${p.files.length})</button></div>`:'<h3>Steps</h3>'}
+      ${(p.files||[]).length && SD.ptab==='files' ? stAllFiles(p) : stStages(p).map(s=>`<div class="ststep ${s.state}"><i class="s-${s.state}"></i><div class="t">${esc(s.name||s.id)}</div>
         <div class="d">${esc([STN[s.state], stTeamName(s.team_id), stWhen(s), s.state==='active'&&s.progress!=null&&(Math.round(s.progress>1?s.progress:s.progress*100)+'%')].filter(Boolean).join(' · '))}</div>${s.note?`<div class="d">${esc(s.note)}</div>`:''}
-        ${(s.verdicts||[]).map(v=>`<div class="d"><span class="${v.result==='pass'?'stok':'strej'}">${v.result==='pass'?'Passed':'Failed'}</span> by ${esc(v.by||'critic')}${v.note?': '+esc(v.note):''}</div>`).join('')}</div>`).join('')}
+        ${(s.verdicts||[]).map(v=>`<div class="d"><span class="${v.result==='pass'?'stok':'strej'}">${v.result==='pass'?'Passed':'Failed'}</span> by ${esc(v.by||'critic')}${v.note?': '+esc(v.note):''}</div>`).join('')}${stIo(p,s)}</div>`).join('')}
       ${links.length?'<h3>Files and links</h3>'+links.map(l=>/^https?:\/\//.test(l.url||'')?`<a class="strow" href="${esc(l.url)}" target="_blank" rel="noopener"><div class="t">${esc(l.label||l.url)}</div></a>`:`<div class="strow"><div class="t">${esc(l.label||'File')}</div><div class="d">${esc(l.path||l.url)}</div></div>`).join(''):''}`;
   } else if (SD.team){ const t = stBy('teams', SD.team), ag = d.agents.filter(a=>a.team_id===t.id), ps = d.projects.filter(p=>stLive(p) && stNow(p).some(s=>s.team_id===t.id));
     const nx = d.projects.filter(p=>stLive(p) && !ps.includes(p) && stOn(p,t.id)==='next'), names = l => l.map(x=>esc(stTeamName(x))).join(', ');
@@ -1831,7 +1933,7 @@ function stSide(){
   }
   if (box._h!==h){ const y = box.scrollTop; box._h = h; box.innerHTML = h; box.scrollTop = y; }
 }
-document.addEventListener('keydown', e=>{ if (e.key==='Escape' && route.v==='studio' && $('sheet').classList.contains('hidden')){ if (SD.proj||SD.team) stPick('',''); else go('agents'); } });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && route.v==='studio' && $('sheet').classList.contains('hidden') && $('viewer').classList.contains('hidden')){ if (SD.proj||SD.team) stPick('',''); else go('agents'); } }, true);
 
 const QU = {tasks:null, who:'', open:new Set(), t:null, doneOpen:false, busy:false};
 const QP = ['urgent','high','normal','low'];
@@ -2524,6 +2626,9 @@ document.addEventListener('click', async e=>{
     case 'st-exit': go('agents'); break;
     case 'st-proj': stPick(id, ''); break;
     case 'st-team': stPick('', id===SD.team?'':id); break;
+    case 'st-file': stOpenFile(el.dataset.p, id); break;
+    case 'st-io': SD.io.set(id, !el.dataset.o); stSide(); break;
+    case 'st-ptab': SD.ptab = el.dataset.v; stSide(); break;
     case 'st-clear': stPick('', ''); break;
     case 'st-tab': SD.tab = el.dataset.v; stRender(); break;
     case 'st-flt': $('stFlt').classList.toggle('open'); break;

@@ -213,6 +213,10 @@ enum StudioCmd {
     /// missing from the file is removed from the map.
     Push {
         file: PathBuf,
+        /// The folder the projects' files are in. Files listed with a path inside it can be
+        /// opened from the map, on any laptop of the mesh. Without it, none can.
+        #[arg(long)]
+        files: Option<PathBuf>,
         /// Feed the map from this laptop even if another laptop feeds it now.
         #[arg(long)]
         take_over: bool,
@@ -780,11 +784,12 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                 None => println!("{who} has no central AI. Choose one: starling central <agent@device> (or Central in the console)"),
             }
         }
-        Cmd::Studio { cmd: StudioCmd::Push { file, take_over } } => {
+        Cmd::Studio { cmd: StudioCmd::Push { file, files, take_over } } => {
             let text = std::fs::read_to_string(&file).with_context(|| format!("can't read {}", file.display()))?;
             let state: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| format!("{} isn't valid JSON", file.display()))?;
-            let r = c.call("studio_push", json!({"state": state, "take_over": take_over})).await?;
-            println!("studio: {} records: {} added, {} updated, {} removed", r["total"], r["added"], r["updated"], r["removed"]);
+            let files = files.map(std::path::absolute).transpose()?.map(|p| p.display().to_string());
+            let r = c.call("studio_push", json!({"state": state, "take_over": take_over, "files": files})).await?;
+            println!("studio: {} records: {} added, {} updated, {} removed; {} files can be opened", r["total"], r["added"], r["updated"], r["removed"], r["files"]);
             for w in r["warnings"].as_array().into_iter().flatten() {
                 println!("warning: {}", w.as_str().unwrap_or(""));
             }
