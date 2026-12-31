@@ -1946,7 +1946,7 @@ function flowHtml(src){
   for (const n of L){ const w = n.n.split(/\s+/), t = ['']; for (const x of w){ const i = t.length-1; if (t[i] && (t[i]+' '+x).length>18) t.push(x); else t[i] = (t[i]+' '+x).trim(); } n.t = t.slice(0,3).map(s=>cut(s,20)); if (t.length>3) n.t[2] = cut(n.t[2]+'…',20);
     n.w = Math.max(64, Math.max(...n.t.map(s=>s.length))*7.3+22); n.h = n.t.length*17+(n.st?15:0)+15; }
   const R = []; for (const n of L) (R[n.r] ||= []).push(n);
-  const hz = R.reduce((a,r)=>a+Math.max(...r.map(n=>n.w))+36, 0) <= (wide()?600:290), G = 14, GAP = 36;
+  const hz = R.reduce((a,r)=>a+Math.max(...r.map(n=>n.w))+36, 0) <= (wide()?390:290), G = 14, GAP = 36;
   let at = 0, W = 0, H = 0; const size = r => r.reduce((a,n)=>a+(hz?n.h:n.w)+G, -G), full = Math.max(...R.map(size));
   for (const r of R){ let c = (full-size(r))/2; const d = Math.max(...r.map(n=>hz?n.w:n.h)); for (const n of r){ if (hz){ n.x = at+(d-n.w)/2; n.y = c; c += n.h+G; } else { n.y = at+(d-n.h)/2; n.x = c; c += n.w+G; } } at += d+GAP; }
   W = hz ? at-GAP : full; H = hz ? full : at-GAP;
