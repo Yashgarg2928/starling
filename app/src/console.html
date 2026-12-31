@@ -87,6 +87,8 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 #viewer .bar .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #viewer .bar a,#viewer .bar button{color:#fff;font-size:14px}
 .file{display:flex;align-items:center;gap:10px;margin-top:8px;padding:9px 11px;border-radius:10px;background:rgba(255,255,255,.05);font-size:14px}
+.file.rd{padding:0} .file.rd button{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:9px 0 9px 11px;text-align:left} .file.rd a{padding:9px 11px 9px 3px}
+.file .op{font-weight:600;font-size:13px}
 .file .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file .z{color:var(--dim);font-size:12.5px}
 .file svg{width:18px;height:18px;color:var(--dim);flex:0 0 auto}
@@ -522,6 +524,10 @@ button.strow:hover{background:var(--s2)}
 :is(.doc,.mdx) pre{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 12px} :is(.doc,.mdx) .code{background:var(--s1);border-radius:10px;padding:12px}
 :is(.doc,.mdx) a{text-decoration:underline} :is(.doc,.mdx) hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 :is(.doc,.mdx) .tw{overflow-x:auto;margin:0 0 12px} :is(.doc,.mdx) table{border-collapse:collapse;font-size:14px} :is(.doc,.mdx) th,:is(.doc,.mdx) td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+.doc.k-pdf,.doc.k-html{height:100%;display:flex;flex-direction:column;padding-bottom:0} .k-pdf .dbody,.k-html .dbody{flex:1;min-height:0}
+.dframe{width:100%;height:100%;border:0;border-radius:8px;background:#fff;display:block}
+.k-docx .dbody,.k-md .dbody{max-width:760px;margin:0 auto} .doc img{max-width:100%;height:auto;border-radius:6px} .k-docx td p{margin:0}
+.dli{display:flex;gap:8px;margin:0 0 5px} .dli>span{flex:0 0 auto;min-width:16px;color:var(--dim)} .dli>div{min-width:0;white-space:pre-wrap}
 .mdx{line-height:1.5;overflow-wrap:anywhere;min-width:0}
 .mdx p,.doc p{white-space:pre-wrap}
 .mdx h1{font-size:18px} .mdx h2{font-size:16.5px} .mdx h3,.mdx h4{font-size:15px} .mdx h1,.mdx h2,.mdx h3,.mdx h4{margin:14px 0 6px}
@@ -591,6 +597,7 @@ svg.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke
   #rail.mini .nav .count{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 5px;font-size:10.5px}
   #rail.mini .fold .ic{transform:scaleX(-1)}
   #float{inset:auto;width:min(760px,calc(100vw - 48px));height:min(720px,calc(100dvh - 96px));padding:0;border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.6);overflow:hidden}
+  #float.reader{width:min(980px,calc(100vw - 48px));height:calc(100dvh - 56px)}
   #float .fbar{cursor:grab;user-select:none;-webkit-user-select:none}
   #float .fbar.go{cursor:grabbing}
   #view{flex:0 0 400px;border-right:1px solid var(--line)}
@@ -1010,6 +1017,7 @@ let floatOn = null, floatAt = null;
 function renderFloat(){
   if (ui.float==='setup' && !S.me.admin) ui.float = null;
   const w = $('float'), k = ui.float;
+  w.classList.toggle('reader', k==='file'); if (k!=='file') docFree();
   w.classList.toggle('hidden', !k);
   if (!k){ if (floatOn){ floatOn = null; $('floatBody').innerHTML = ''; } return; }
   if (floatOn !== k){ floatOn = k; $('floatName').textContent = FLOATS[k]; w.setAttribute('aria-label', FLOATS[k]); $('floatBody').innerHTML = ''; $('floatBody').scrollTop = 0; MOUNT[k]($('floatBody')); placeFloat(); }
@@ -1078,6 +1086,7 @@ function filesHtml(m, inline=true){
     // start them all loading at once through the phone relay.
     if (k==='video') return `<div class="media">${ui.vplay.has(u) ? `<video src="${esc(u)}" controls playsinline preload="metadata"></video>` : `<button class="vtap" data-act="vplay" data-u="${esc(u)}">${PLAY}<span>Play video</span></button>`}${cap}</div>`;
     if (k==='audio') return `<div class="media"><audio src="${esc(u)}" controls preload="none"></audio>${cap}</div>`;
+    if (docKind(a.name)) return `<div class="file rd"><button data-act="doc" data-u="${esc(u)}" data-n="${n}" data-z="${+a.size||0}" data-f="${esc(isHuman(m.from) ? title(local(m.from)) : local(m.from))}">${IC.file}<span class="n">${n}</span><span class="z">${size(a.size)}</span><span class="op">Open</span></button><a href="${esc(u)}" download="${n}" ${dl} aria-label="Download" title="Download">${IC.down}</a></div>`;
     return `<a class="file" href="${esc(u)}" download="${n}" ${dl}>${IC.file}<span class="n">${n}</span><span class="z">${size(a.size)}</span>${IC.down}</a>`;
   }).join('');
 }
@@ -1613,7 +1622,7 @@ async function mdOpen(id){
   const res = (c.resources||[]).map((r,i)=>`<div class="mres"><div class="rn"><div>${esc(r.title||r.kind)}</div><div class="rk">${esc(r.kind)}${r.url?' &middot; '+esc(mdHost(r.url)):''}</div></div>
       ${r.text?`<button class="btn" data-act="md-copy" data-i="${i}">Copy</button>`:''}
       ${r.url?`<a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open</a>`:''}
-      ${r.file?`<a class="btn" href="${BASE}/api/mind/file?id=${encodeURIComponent(c.id)}&r=${i}" target="_blank">Get</a>`:''}
+      ${r.file&&docKind(r.file)?`<button class="btn" data-act="doc" data-u="${BASE}/api/mind/file?id=${encodeURIComponent(c.id)}&r=${i}" data-n="${esc(String(r.file).split(/[\\/]/).pop())}">Open</button>`:''}${r.file?`<a class="btn" href="${BASE}/api/mind/file?id=${encodeURIComponent(c.id)}&r=${i}" target="_blank">Get</a>`:''}
       <button class="btn" data-act="md-send" data-i="${i}">Send</button></div>`).join('');
   $('mdDetail').innerHTML = `<div class="mtop"><button class="link" data-act="md-close">${wide()?'Close':'Back'}</button><span class="grow"></span>${c.url?`<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">Open original</a>`:''}</div>
     <h2>${esc(mdTitle(c))}</h2>
@@ -1835,9 +1844,7 @@ function stPan(m){
 
 // ---- a project's files: streamed from the laptop that has them when opened ----
 const stBase = f => String(f.path||f.label||f.id).split(/[\\/]/).pop();
-const stExt = f => (stBase(f).match(/\.(\w+)$/)||[])[1]?.toLowerCase() || '';
-const STTEXT = ['md','txt','json','csv','srt','vtt'];
-const stKind = f => mediaKind(stBase(f)) || (STTEXT.includes(stExt(f)) ? 'text' : 'other');
+const stKind = f => mediaKind(stBase(f)) || (docKind(stBase(f)) ? 'doc' : 'other');
 const stUrl = (p, f) => `${BASE}/api/studio/file?project=${encodeURIComponent(p.id)}&file=${encodeURIComponent(f.id)}&v=${+f.updated_at||0}`;
 const stFiles = (p, ids) => (ids||[]).map(i=>(p.files||[]).find(f=>f.id===i)).filter(Boolean);
 function stFileRow(p, f, from){
@@ -1864,21 +1871,120 @@ function stAllFiles(p){
 function stOpenFile(pid, fid){
   const p = stBy('projects', pid), f = p?.files?.find(x=>x.id===fid); if (!f?.open) return;
   const k = stKind(f), u = stUrl(p, f);
-  if (k!=='text'){ openViewer(u, k, stBase(f), f.size); return; }
-  ui.file = {u, label:f.label||stBase(f), name:stBase(f), ext:stExt(f), size:+f.size||0, project:p.title}; ui.float = 'file'; floatOn = null; renderFloat();
+  if (k==='doc') openDoc({u, label:f.label, name:stBase(f), size:f.size, from:p.title}); else openViewer(u, k, stBase(f), f.size);
 }
+// ============ the reader: documents open in a window here ============
+// Markdown, text, CSV, PDF, Word and web pages, whoever sent them. The bytes are read by this
+// page; nothing goes to another service, and nothing in a file can run here.
+const DOCS = {md:'md', markdown:'md', csv:'csv', tsv:'csv', pdf:'pdf', docx:'docx', html:'html', htm:'html',
+  ...Object.fromEntries('txt text log json jsonl srt vtt yml yaml toml ini xml sql py js ts tsx jsx css rs go sh ps1 bat java c h cpp rb php swift kt'.split(' ').map(x=>[x,'text']))};
+const extOf = n => (String(n).match(/\.(\w+)$/)||[])[1]?.toLowerCase() || '';
+const docKind = n => DOCS[extOf(n)] || '';
+const DOC_MAX = {md:2e6, text:2e6, csv:5e6, html:15e6, docx:60e6, pdf:200e6};
+let docUrls = []; // blob addresses of the open document, let go when it closes
+function docFree(){ docUrls.forEach(u=>URL.revokeObjectURL(u)); docUrls = []; }
+const docBlob = (parts, type) => { const u = URL.createObjectURL(new Blob(parts, {type})); docUrls.push(u); return u; };
+function openDoc(f){ ui.file = {...f, label:f.label||f.name, size:+f.size||0}; ui.float = 'file'; floatOn = floatAt = null; renderFloat(); }
 MOUNT.file = v => {
-  const f = ui.file, n = esc(f.name);
-  v.innerHTML = `<div class="doc"><div class="dmeta"><span>${esc(f.project)} · ${n} · ${size(f.size)}</span><a href="${esc(f.u)}" download="${n}" data-dl="${esc(f.u)}" data-dn="${n}" data-dz="${f.size}">Download</a></div><div class="dbody sub">Opening...</div></div>`;
-  const box = v.querySelector('.dbody');
-  if (f.size > 2e6){ box.textContent = 'This file is too long to show here. Download it instead.'; return; }
+  docFree();
+  const f = ui.file, n = esc(f.name), k = docKind(f.name);
+  v.innerHTML = `<div class="doc k-${k}"><div class="dmeta"><span>${esc([f.from, f.label!==f.name && f.name, f.size && size(f.size)].filter(Boolean).join(' · '))}</span><a href="${esc(f.u)}" download="${n}" data-dl="${esc(f.u)}" data-dn="${n}" data-dz="${f.size}">Download</a></div><div class="dbody sub">Opening...</div></div>`;
+  const box = v.querySelector('.dbody'), here = () => ui.file===f && box.isConnected;
+  const big = () => { box.textContent = 'This file is too long to show here. Download it instead.'; };
+  if (f.size > DOC_MAX[k]) return big();
   const opts = {credentials:'same-origin', headers:{'X-Starling':'1'}}, dev = BASE && localStorage.getItem(DEV_KEY); if (dev) opts.headers['X-Starling-Device'] = dev;
-  fetch(f.u, opts).then(async r=>{ const t = await r.text(); if (!r.ok) throw new Error(t || 'It could not be opened'); if (ui.file!==f || !box.isConnected) return;
-    let h; if (f.ext==='md') h = mdHtml(t); else { let x = t; if (f.ext==='json') try{ x = JSON.stringify(JSON.parse(t), null, 2); }catch{} h = `<pre>${esc(x)}</pre>`; }
-    box.className = 'dbody'; box.innerHTML = t.trim() ? h : '<span class="sub">This file is empty.</span>';
-  }).catch(e=>{ if (box.isConnected) box.textContent = "Couldn't open it: " + e.message; });
+  (async ()=>{
+    const r = await fetch(f.u, opts); if (!r.ok) throw new Error(((await r.text()) || 'it could not be fetched').replace(/<[^>]*>/g,' ').slice(0,200));
+    const b = new Uint8Array(await r.arrayBuffer()); if (!here()) return; if (b.length > DOC_MAX[k]) return big();
+    const h = b.length ? await DOC_VIEW[k](b, f) : '<span class="sub">This file is empty.</span>'; if (!here()) return;
+    box.className = 'dbody'; box.innerHTML = h || '<span class="sub">There is no text in this file.</span>';
+  })().catch(e=>{ if (here()) box.textContent = "Couldn't open it: " + e.message; });
 };
 UPDATE.file = () => {};
+// Text files are UTF-8, or UTF-16 when Windows wrote them (it puts a mark at the start).
+const docText = b => new TextDecoder(b[0]===0xff&&b[1]===0xfe ? 'utf-16le' : b[0]===0xfe&&b[1]===0xff ? 'utf-16be' : 'utf-8').decode(b);
+const DOC_VIEW = {
+  md: b => mdHtml(docText(b)),
+  text: (b, f) => { let t = docText(b); if (extOf(f.name)==='json') try{ t = JSON.stringify(JSON.parse(t), null, 2); }catch{} return t.trim() ? `<pre>${esc(t)}</pre>` : ''; },
+  csv: (b, f) => { const rows = csvRows(docText(b), extOf(f.name)==='tsv' ? '\t' : ''), max = 2000; if (!rows.length) return '';
+    return (rows.length>max+1 ? `<p class="sub">Showing the first ${max} of ${rows.length-1} rows. Download it for the rest.</p>` : '')
+      + `<div class="tw"><table><tr>${rows[0].map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rows.slice(1,max+1).map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`; },
+  // Shown as a picture of the page: no scripts, and nothing is loaded from the internet.
+  html: b => `<iframe class="dframe" sandbox="" title="Page" srcdoc="${esc(`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'"><style>html{background:#fff}</style>`+docText(b))}"></iframe>`,
+  pdf: (b, f) => { if (!String.fromCharCode(...b.slice(0,1024)).includes('%PDF')) throw new Error('it is not a real PDF');
+    const u = docBlob([b], 'application/pdf');
+    // A phone shows only the first page inside a page, so it opens in the phone's own reader.
+    return !wide() || navigator.pdfViewerEnabled===false ? `<a class="btn pri" href="${u}" target="_blank" rel="noopener">Open the PDF</a>` : `<iframe class="dframe" title="${esc(f.name)}" src="${u}#navpanes=0&view=FitH"></iframe>`; },
+  docx: b => docxHtml(b),
+};
+function csvRows(t, sep){
+  t = t.replace(/^﻿/,''); const l = t.split('\n',1)[0]; sep ||= [',',';','\t'].sort((a,b)=>l.split(b).length-l.split(a).length)[0];
+  const out = []; let row = [], c = '', q = false;
+  for (let i = 0; i < t.length; i++){ const x = t[i];
+    if (q){ if (x==='"'){ if (t[i+1]==='"'){ c += '"'; i++; } else q = false; } else c += x; }
+    else if (x==='"' && !c) q = true; else if (x===sep){ row.push(c); c = ''; }
+    else if (x==='\n'){ row.push(c.replace(/\r$/,'')); if (row.length>1 || row[0]) out.push(row); row = []; c = ''; } else c += x; }
+  if (c || row.length){ row.push(c); out.push(row); }
+  return out;
+}
+// A Word file is a zip of XML. Read just the parts needed.
+async function unzip(b){
+  const d = new DataView(b.buffer, b.byteOffset, b.length), bad = () => new Error('it is damaged or not a Word file'); let e = b.length-22;
+  while (e >= 0 && e > b.length-66000 && d.getUint32(e, true)!==0x06054b50) e--;
+  if (e < 0 || d.getUint32(e, true)!==0x06054b50) throw bad();
+  const at = new Map(); let p = d.getUint32(e+16, true);
+  for (let i = d.getUint16(e+10, true); i > 0; i--){ if (p+46 > b.length || d.getUint32(p, true)!==0x02014b50) throw bad();
+    const nl = d.getUint16(p+28, true); at.set(docText(b.subarray(p+46, p+46+nl)), {how:d.getUint16(p+10, true), len:d.getUint32(p+20, true), pos:d.getUint32(p+42, true)}); p += 46+nl+d.getUint16(p+30, true)+d.getUint16(p+32, true); }
+  let left = 150e6; // a small file can unpack to gigabytes: stop long before that
+  return async name => { const z = at.get(name); if (!z) return null;
+    const s = z.pos+30+d.getUint16(z.pos+26, true)+d.getUint16(z.pos+28, true), raw = b.subarray(s, s+z.len); if (z.how===0) return raw;
+    if (z.how!==8) throw bad(); if (!window.DecompressionStream) throw new Error('this browser is too old to read Word files. Download it instead');
+    const rd = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), parts = []; let n = 0;
+    for (;;){ const {done, value} = await rd.read(); if (done) break; n += value.length; if ((left -= value.length) < 0){ rd.cancel(); throw new Error('it is too big to show here. Download it instead'); } parts.push(value); }
+    const o = new Uint8Array(n); let i = 0; for (const x of parts){ o.set(x, i); i += x.length; } return o; };
+}
+async function docxHtml(b){
+  const get = await unzip(b), xml = async n => { const x = await get(n); return x && new DOMParser().parseFromString(docText(x), 'application/xml'); };
+  const doc = await xml('word/document.xml'), body = doc && [...doc.documentElement.children].find(e=>e.localName==='body'); if (!body) throw new Error('it is not a Word document');
+  const kid = (e, n) => e && [...e.children].find(c=>c.localName===n), at = (e, n) => e ? [...e.attributes].find(a=>a.localName===n)?.value : undefined, val = (e, n) => at(kid(e, n), 'val');
+  const on = (e, n) => { const k = kid(e, n); return !!k && !['0','false','none','off'].includes(at(k,'val')); };
+  const all = (d, n) => d ? [...d.getElementsByTagName('*')].filter(e=>e.localName===n) : [];
+  const rels = {}, styles = {}, nums = {}, abs = {}, pics = {};
+  for (const r of all(await xml('word/_rels/document.xml.rels'), 'Relationship')) rels[r.getAttribute('Id')] = r.getAttribute('Target') || '';
+  for (const s of all(await xml('word/styles.xml'), 'style')) styles[at(s,'styleId')] = {name:(val(s,'name')||'').toLowerCase(), base:val(s,'basedOn'), pPr:kid(s,'pPr'), rPr:kid(s,'rPr')};
+  const nx = await xml('word/numbering.xml');
+  for (const a of all(nx, 'abstractNum')) abs[at(a,'abstractNumId')] = Object.fromEntries([...a.children].filter(c=>c.localName==='lvl').map(l=>[at(l,'ilvl'), {f:val(l,'numFmt')||'decimal', s:+(val(l,'start')??1)}]));
+  for (const n of all(nx, 'num')) nums[at(n,'numId')] = val(n,'abstractNumId');
+  for (const e of all(doc, 'blip')){ const t = rels[at(e,'embed')]; if (!t || pics[t]!==undefined) continue; const ty = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'}[extOf(t)], x = ty && await get(t.startsWith('/') ? t.slice(1) : 'word/'+t); pics[t] = x ? docBlob([x], ty) : ''; }
+  const chain = id => { const l = []; while (id && styles[id] && l.length < 12){ l.push(styles[id]); id = styles[id].base; } return l; };
+  const level = p => { const pr = kid(p,'pPr'), l = chain(val(pr,'pStyle')); for (const s of l){ const m = s.name.match(/^heading (\d)/); if (m) return +m[1]; if (s.name==='title') return 1; if (s.name==='subtitle') return 2; }
+    const o = val(pr,'outlineLvl') ?? l.map(s=>val(s.pPr,'outlineLvl')).find(x=>x!==undefined); return o!==undefined && +o<9 ? +o+1 : 0; };
+  const runs = e => [...e.children].map(c=>{ switch(c.localName){
+    case 'r': { const pr = kid(c,'rPr'), t = runs(c); if (!t || on(pr,'vanish')) return ''; const rs = chain(val(pr,'rStyle')).map(s=>s.rPr), has = n => kid(pr,n) ? on(pr,n) : rs.some(x=>on(x,n));
+      let h = t; if (has('b')) h = `<b>${h}</b>`; if (has('i')) h = `<i>${h}</i>`; if (has('u')) h = `<u>${h}</u>`; if (has('strike')) h = `<s>${h}</s>`; const va = val(pr,'vertAlign'); return va==='superscript' ? `<sup>${h}</sup>` : va==='subscript' ? `<sub>${h}</sub>` : h; }
+    case 't': return esc(c.textContent); case 'tab': return '\t'; case 'br': case 'cr': return at(c,'type')==='page' ? '' : '<br>'; case 'noBreakHyphen': return '-';
+    case 'hyperlink': { const u = rels[at(c,'id')], h = runs(c); return /^(https?:|mailto:)/i.test(u||'') ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${h}</a>` : h; }
+    case 'drawing': return all(c,'blip').map(x=>{ const u = pics[rels[at(x,'embed')]]; return u ? `<img src="${u}" alt="${esc(at(all(c,'docPr')[0],'descr')||'')}">` : '<span class="sub">[picture]</span>'; }).join('') + all(c,'txbxContent').map(blocks).join('');
+    case 'AlternateContent': return runs(kid(c,'Choice') || c);
+    case 'ins': case 'smartTag': case 'sdt': case 'sdtContent': case 'fldSimple': case 'moveTo': case 'oMath': case 'oMathPara': return runs(c);
+    default: return ''; } }).join('');
+  const count = {}, fmt = (n, f) => { const az = () => { let s = ''; for (let x = n; x > 0; x = Math.floor((x-1)/26)) s = String.fromCharCode(97+(x-1)%26)+s; return s; };
+    const ro = () => { let s = '', x = n; for (const [v, r] of [[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']]) while (x >= v){ s += r; x -= v; } return s; };
+    return ({lowerLetter:az, upperLetter:()=>az().toUpperCase(), lowerRoman:ro, upperRoman:()=>ro().toUpperCase()}[f] || (()=>String(n)))()+'.'; };
+  const para = p => { const pr = kid(p,'pPr'), h = runs(p), l = level(p), al = {center:'center', right:'right', end:'right'}[val(pr,'jc')];
+    if (!h.trim()) return '';
+    const st = chain(val(pr,'pStyle')), np = kid(pr,'numPr') || st.map(s=>kid(s.pPr,'numPr')).find(Boolean), id = val(np,'numId'), lv = +(val(np,'ilvl')||0);
+    let mark = '';
+    if (id && id!=='0'){ const d = abs[nums[id]]?.[lv] || {f:'bullet', s:1}, c = count[id] ||= {}; for (const k in c) if (+k > lv) delete c[k]; c[lv] = (c[lv] ?? d.s-1)+1; mark = d.f==='none' ? '' : d.f==='bullet' ? '•' : fmt(c[lv], d.f); }
+    const a = al ? ` style="text-align:${al}"` : '';
+    if (l) return `<h${Math.min(l,4)}${a}>${mark && mark!=='•' ? mark+' ' : ''}${h}</h${Math.min(l,4)}>`;
+    return mark ? `<div class="dli" style="margin-left:${Math.min(lv,8)*22}px"><span>${mark}</span><div>${h}</div></div>` : `<p${a}>${h}</p>`; };
+  function blocks(e){ return [...e.children].map(c=>{ switch(c.localName){
+    case 'p': return para(c); case 'sdt': return blocks(kid(c,'sdtContent') || c); case 'ins': case 'customXml': return blocks(c);
+    case 'tbl': return `<div class="tw"><table>${[...c.children].filter(r=>r.localName==='tr').map(r=>`<tr>${[...r.children].filter(x=>x.localName==='tc').map(x=>{ const pr = kid(x,'tcPr'), sp = Math.min(60, +(val(pr,'gridSpan')||1)||1), vm = kid(pr,'vMerge'); return `<td${sp>1?` colspan="${sp}"`:''}>${vm && at(vm,'val')!=='restart' ? '' : blocks(x)}</td>`; }).join('')}</tr>`).join('')}</table></div>`;
+    default: return ''; } }).join(''); }
+  return blocks(body);
+}
 // ---- charts, diagrams and formatted messages ----
 // An agent writes a ```chart or ```flow block as plain lines; anything that can't be read is
 // shown as the text it is. No library: these return SVG or HTML with every word escaped.
@@ -2819,6 +2925,7 @@ document.addEventListener('click', async e=>{
     case 'ce-pick': setCentral(el.dataset.a); break;
     case 'ntsend': sendNewTask(); break;
     case 'close': closeSheet(); break;
+    case 'doc': openDoc({u:el.dataset.u, name:el.dataset.n, size:el.dataset.z, from:el.dataset.f && 'From '+el.dataset.f}); break;
     case 'view': openViewer(el.dataset.u, el.dataset.k, el.dataset.n, el.dataset.z); break;
     case 'dl-cancel': { const d = DL.get(el.dataset.u); if (d){ d.ctrl.abort(); DL.delete(el.dataset.u); paintDl(); } break; }
     case 'dl-save': saveDl(el.dataset.u); break;

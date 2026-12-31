@@ -41,8 +41,8 @@ const SERVES: &str = "studio_files";
 /// Setting: the folder they must be in.
 const ROOT: &str = "studio_files_root";
 /// What can be opened from the map.
-const TYPES: [&str; 24] = [
-    "md", "txt", "json", "csv", "srt", "vtt", "pdf", "png", "jpg", "jpeg", "gif", "webp", "avif", "mp3", "wav", "m4a", "aac", "ogg", "opus",
+const TYPES: [&str; 25] = [
+    "md", "txt", "json", "csv", "srt", "vtt", "pdf", "docx", "png", "jpg", "jpeg", "gif", "webp", "avif", "mp3", "wav", "m4a", "aac", "ogg", "opus",
     "flac", "mp4", "m4v", "mov", "webm",
 ];
 /// What a change to the studio can be about, see `request`.
