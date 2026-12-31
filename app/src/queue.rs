@@ -43,6 +43,11 @@ pub struct Task {
     pub details: String,
     #[serde(default)]
     pub area: String,
+    /// The studio project it belongs to, and the step (studio.rs). Empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stage_id: String,
     /// 0 urgent, 1 high, 2 normal, 3 low.
     pub priority: u8,
     /// A person set the priority (or the order): agents can't change it.
@@ -217,7 +222,7 @@ fn moved(all: &[Task], peers: &[Task], id: &str, up: bool) -> Option<(u8, f64)> 
 
 /// How a task looks to an agent (and in the console, with its log).
 pub fn view(t: &Task) -> Value {
-    json!({"id": t.id, "title": t.title, "details": t.details, "area": t.area, "priority": PRIORITIES[t.priority.min(3) as usize],
+    json!({"id": t.id, "title": t.title, "details": t.details, "area": t.area, "project_id": t.project_id, "stage_id": t.stage_id, "priority": PRIORITIES[t.priority.min(3) as usize],
            "status": t.status, "assignee": t.assignee, "note": t.note, "created_by": t.created_by, "created_at": t.created_at,
            "updated_at": t.updated_at, "started_at": t.started_at, "finished_at": t.finished_at, "msg_id": t.msg_id, "log": t.log})
 }
@@ -352,6 +357,8 @@ pub async fn call(d: &Arc<Daemon>, method: &str, by: &str, from: &str, human: bo
             if title.is_empty() {
                 bail!("give the task a one-line title");
             }
+            let (project_id, stage_id) = (s(p, "project_id").unwrap_or_default(), s(p, "stage_id").unwrap_or_default());
+            crate::studio::check_link(&d.store, &project_id, &stage_id)?;
             let all = d.store.tasks()?;
             if let Some(t) = all.iter().find(|t| !t.closed() && t.title.eq_ignore_ascii_case(&title)) {
                 bail!("already in the queue: {} ({}, {})", t.id, t.status, PRIORITIES[t.priority as usize]);
@@ -363,6 +370,8 @@ pub async fn call(d: &Arc<Daemon>, method: &str, by: &str, from: &str, human: bo
                 title,
                 details: clip(&s(p, "details").unwrap_or_default(), 12_000),
                 area: clip(&s(p, "area").unwrap_or_default(), 40).to_lowercase(),
+                project_id,
+                stage_id,
                 priority,
                 priority_locked: human && given.is_some(),
                 rank: last_rank(&all, priority),
@@ -386,6 +395,15 @@ pub async fn call(d: &Arc<Daemon>, method: &str, by: &str, from: &str, human: bo
             }
             if let Some(x) = s(p, "area") {
                 t.area = clip(&x, 40).to_lowercase();
+            }
+            let (pr, sg) = (s(p, "project_id"), s(p, "stage_id"));
+            if pr.is_some() || sg.is_some() {
+                if let Some(x) = pr.filter(|x| *x != t.project_id) {
+                    t.project_id = x;
+                    t.stage_id.clear(); // steps belong to a project
+                }
+                t.stage_id = sg.unwrap_or(t.stage_id);
+                crate::studio::check_link(&d.store, &t.project_id, &t.stage_id)?;
             }
             if !human && before.created_by != by && (t.title != before.title || t.details != before.details) {
                 bail!("only a person, or the agent that added a task, can change its title or details: put what you found in note");

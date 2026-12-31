@@ -522,15 +522,19 @@ button.strow:hover{background:var(--s2)}
 .doc pre{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 12px} .doc .code{background:var(--s1);border-radius:10px;padding:12px}
 .doc a{text-decoration:underline} .doc hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .doc .tw{overflow-x:auto;margin:0 0 12px} .doc table{border-collapse:collapse;font-size:14px} .doc th,.doc td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
-.sttabs{display:none}
+.sttabs{display:flex;gap:6px;margin-bottom:12px}
+.sttabs button{flex:1;height:34px;border-radius:9px;background:var(--s1);color:var(--dim);font-weight:600;font-size:13.5px}
+.sttabs button.on{background:var(--s3);color:var(--text)}
+.sttabs .teams{display:none}
+.sthist{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:8px;font-size:13px}
+.sthist .link{padding:0;font-size:13px}
 @media (max-width:899px){
   .stbar{gap:6px;padding:0 8px} .stbar .stfeed{flex:1}
   .stflt{display:none} .stflt.open{display:grid;grid-template-columns:1fr 1fr;position:absolute;top:calc(56px + env(safe-area-inset-top));left:0;right:0;z-index:2;background:var(--s1);padding:10px 12px;margin:0}
   .stflt select{max-width:none;height:42px;font-size:16px}
   #stMap{display:none} #stSide{flex:1;border-left:0}
-  .sttabs{display:flex;gap:6px;margin-bottom:12px}
-  .sttabs button{flex:1;height:38px;border-radius:10px;background:var(--s1);color:var(--dim);font-weight:600;font-size:14px}
-  .sttabs button.on{background:var(--s3);color:var(--text)}
+  .sttabs button{height:38px;font-size:14px}
+  .sttabs .teams{display:block}
 }
 @media (min-width:900px){ .stbar .fl{display:none} }
 
@@ -1679,7 +1683,7 @@ function stAg(a){
 }
 const stRun = l => l.filter(a=>stAg(a).k==='running');
 const stStages = p => p.stages||[];
-const stLive = p => p.status==='active' || p.status==='paused';
+const stLive = p => !p.history && p.status==='active' || p.status==='paused';
 const stNow = p => stStages(p).filter(s=>s.state==='active'||s.state==='blocked');
 const stProg = p => { const l = stStages(p).filter(s=>s.state!=='skipped'); if (!l.length) return {n:0, of:0, pct:0};
   const n = l.filter(s=>s.state==='done').length, part = l.reduce((a,s)=>a+(s.state==='done'?1:s.state==='active'?Math.min(1,Math.max(0,+s.progress>1?s.progress/100:+s.progress||0)):0),0);
@@ -1899,20 +1903,28 @@ function stCard(p){ const g = stProg(p), now = stNow(p), n = stRun(SD.d.agents.f
     ${w.length?`<div class="d stwait">Waiting on ${esc([...new Set(w.map(x=>title(x.who||'someone')))].join(', '))}</div>`:''}<div class="stbarp"><i style="width:${g.pct}%"></i></div></button>`; }
 function stWhen(s){ const t = x => new Date(x).toLocaleString([], {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}), ok = x => x && x < SD.d.now+300000;
   if (s.state==='done') return ok(s.ended_at) ? 'Finished '+t(s.ended_at) : ''; return ok(s.started_at) && s.state!=='next' ? 'Started '+t(s.started_at) : ''; }
+// Moving a project to History goes to the laptop that keeps the studio, and shows once it has done it.
+function stHist(p){
+  const act = p.history ? 'bring_back' : 'history', l = (SD.d.requests||[]).filter(r=>r.project_id===p.id && r.action===act), r = l[l.length-1];
+  const when = p.history && p.history_at ? `<span class="sub">In history since ${esc(new Date(p.history_at).toLocaleDateString([], {day:'numeric', month:'short'}))}</span>` : '';
+  if (r?.state==='open') return `<div class="sthist">${when}<span class="sub">${p.history?'Bringing back':'Moving to history'}. Waiting for the studio.</span></div>`;
+  return `<div class="sthist">${when}<button class="link" data-act="st-hist" data-id="${esc(p.id)}" data-v="${act}">${p.history?'Bring back':'Move to history'}</button>${r?.state==='refused'?`<span class="sub">Not done${r.answer?': '+esc(r.answer):''}</span>`:''}</div>`;
+}
 function stSide(){
   const d = SD.d, box = $('stSide'); let h;
   const back = '<button class="stback" data-act="st-clear">All projects</button>';
-  if (SD.proj){ const p = stBy('projects', SD.proj), g = stProg(p), ag = d.agents.filter(a=>a.project_id===p.id), run = stRun(ag), w = p.waiting_on||[];
+  if (SD.proj){ const p = stBy('projects', SD.proj), g = stProg(p), ag = d.agents.filter(a=>a.project_id===p.id), run = stRun(ag), w = p.waiting_on||[], tk = (d.tasks||[]).filter(t=>t.project_id===p.id);
     const teams = {}; for (const a of run){ const t = stStages(p).find(s=>s.id===a.stage_id)?.team_id || a.team_id; (teams[t] ||= []).push(a); }
     const client = p.client && (stBy('agents', p.client)?.name || p.client), links = (p.links||[]).filter(l=>l.url||l.path);
     h = back+`<h2>${esc(p.title)}</h2><div class="sub">${esc([stBy('project_types',p.type)?.name, STP[p.status], client&&'for '+client, p.owner&&'owner '+(stBy('agents',p.owner)?.name||p.owner)].filter(Boolean).join(' · '))}</div>
-      <div class="stbarp"><i style="width:${g.pct}%"></i></div><div class="sub" style="margin-top:5px">${g.n} of ${g.of} steps done</div>
+      <div class="stbarp"><i style="width:${g.pct}%"></i></div><div class="sub" style="margin-top:5px">${g.n} of ${g.of} steps done</div>${stHist(p)}
       ${w.length?'<h3>Waiting on</h3>'+w.map(x=>`<div class="strow"><div class="t stwait">${esc(title(x.who||'Someone'))}</div><div class="d">${esc(x.what)}${x.since?` (${ago(x.since)})`:''}</div></div>`).join(''):''}
       <h3>Running now</h3>${run.length?Object.entries(teams).map(([t,l])=>`<div class="strow"><div class="t">${esc(stTeamName(t))} <span class="sub stok">${l.length} running</span></div>${l.map(a=>`<div class="d">${esc([a.name, stShort(stBy('devices',a.device_id)?.name||''), a.account].filter(Boolean).join(' · '))}${stAg(a).act?'<br>'+esc(stAg(a).act):''}</div>`).join('')}</div>`).join(''):`<div class="sub">No agent is working on this right now.</div>`}
       ${(p.files||[]).length?`<div class="stseg"><button class="${SD.ptab==='steps'?'on':''}" data-act="st-ptab" data-v="steps">Steps</button><button class="${SD.ptab==='files'?'on':''}" data-act="st-ptab" data-v="files">Files (${p.files.length})</button></div>`:'<h3>Steps</h3>'}
       ${(p.files||[]).length && SD.ptab==='files' ? stAllFiles(p) : stStages(p).map(s=>`<div class="ststep ${s.state}"><i class="s-${s.state}"></i><div class="t">${esc(s.name||s.id)}</div>
         <div class="d">${esc([STN[s.state], stTeamName(s.team_id), stWhen(s), s.state==='active'&&s.progress!=null&&(Math.round(s.progress>1?s.progress:s.progress*100)+'%')].filter(Boolean).join(' · '))}</div>${s.note?`<div class="d">${esc(s.note)}</div>`:''}
         ${(s.verdicts||[]).map(v=>`<div class="d"><span class="${v.result==='pass'?'stok':'strej'}">${v.result==='pass'?'Passed':'Failed'}</span> by ${esc(v.by||'critic')}${v.note?': '+esc(v.note):''}</div>`).join('')}${stIo(p,s)}</div>`).join('')}
+      ${tk.length?'<h3>In the queue</h3>'+tk.map(t=>`<button class="strow" data-act="st-queue"><div class="t">${esc(t.title)}</div><div class="d">${esc([{queued:'Not started',started:'Started',working:'Working',blocked:'Blocked'}[t.status]||t.status, t.assignee?t.assignee.split('@')[0]:'nobody yet', stStages(p).find(s=>s.id===t.stage_id)?.name].filter(Boolean).join(' · '))}</div></button>`).join(''):''}
       ${links.length?'<h3>Files and links</h3>'+links.map(l=>/^https?:\/\//.test(l.url||'')?`<a class="strow" href="${esc(l.url)}" target="_blank" rel="noopener"><div class="t">${esc(l.label||l.url)}</div></a>`:`<div class="strow"><div class="t">${esc(l.label||'File')}</div><div class="d">${esc(l.path||l.url)}</div></div>`).join(''):''}`;
   } else if (SD.team){ const t = stBy('teams', SD.team), ag = d.agents.filter(a=>a.team_id===t.id), ps = d.projects.filter(p=>stLive(p) && stNow(p).some(s=>s.team_id===t.id));
     const nx = d.projects.filter(p=>stLive(p) && !ps.includes(p) && stOn(p,t.id)==='next'), names = l => l.map(x=>esc(stTeamName(x))).join(', ');
@@ -1923,11 +1935,12 @@ function stSide(){
       ${nx.length?'<h3>Coming up</h3>'+nx.map(stCard).join(''):''}
       ${from.length?`<h3>Gets work from</h3><div class="sub">${names(from)}</div>`:''}${(t.edges_to||[]).length?`<h3>Hands work to</h3><div class="sub">${names(t.edges_to)}</div>`:''}`;
   } else {
-    const ps = stProjects(), tabs = `<div class="sttabs">${[['projects','Projects'],['teams','Teams']].map(([k,n])=>`<button class="${SD.tab===k?'on':''}" data-act="st-tab" data-v="${k}">${n}</button>`).join('')}</div>`;
+    const all = stProjects(), ps = all.filter(p=>!p.history), hs = all.filter(p=>p.history).sort((a,b)=>(b.history_at||0)-(a.history_at||0)), tabs = `<div class="sttabs">${[['projects','Projects'],['teams','Teams'],['history',`History${hs.length?` (${hs.length})`:''}`]].map(([k,n])=>`<button class="${k} ${SD.tab===k||(k==='projects'&&SD.tab==='teams'&&wide())?'on':''}" data-act="st-tab" data-v="${k}">${n}</button>`).join('')}</div>`;
     if (SD.tab==='teams' && !wide()) h = tabs+stOrd(d.departments).filter(z=>!SD.f.dept||z.id===SD.f.dept).map(z=>`<h3>${esc(z.name)}</h3>`+stOrd(d.teams.filter(t=>t.dept_id===z.id)).map(t=>{ const r = stRun(d.agents.filter(a=>a.team_id===t.id)).length, n = d.projects.filter(p=>stLive(p)&&stNow(p).some(s=>s.team_id===t.id)).length;
       return `<button class="strow" data-act="st-team" data-id="${esc(t.id)}"><div class="t">${esc(t.name)}</div><div class="d">${r||n?[r&&`<span class="stok">${r} running</span>`, n&&stPlur(n,'project')].filter(Boolean).join(' · '):'Idle'}</div></button>`; }).join('')).join('');
+    else if (SD.tab==='history') h = tabs+(hs.map(stCard).join('') || '<div class="empty">Nothing in history yet. Open a project and choose Move to history.</div>');
     else { const sec = (n, l) => l.length ? `<h3>${n}</h3>`+l.map(stCard).join('') : '';
-      h = tabs+(ps.length ? sec('Projects', ps.filter(stLive))+sec('Finished', ps.filter(p=>!stLive(p))) : `<div class="empty">${d.projects.length?'No project matches these filters.':'No projects yet.'}</div>`);
+      h = tabs+(ps.length ? sec('Projects', ps.filter(stLive))+sec('Finished', ps.filter(p=>!stLive(p))) : `<div class="empty">${d.projects.some(p=>!p.history)?'No project matches these filters.':'No projects yet.'}</div>`);
       const dv = d.devices.map(x=>[x, stRun(d.agents.filter(a=>a.device_id===x.id)).length]);
       h += '<h3>Devices</h3>'+dv.map(([x,n])=>`<div class="strow"><div class="t">${esc(x.name)}</div><div class="d">${n?`<span class="stok">${stPlur(n,'agent')} running</span>`:'Nothing running'}${x.gpu?' · '+esc(x.gpu):''}</div></div>`).join(''); }
   }
@@ -2629,6 +2642,8 @@ document.addEventListener('click', async e=>{
     case 'st-file': stOpenFile(el.dataset.p, id); break;
     case 'st-io': SD.io.set(id, !el.dataset.o); stSide(); break;
     case 'st-ptab': SD.ptab = el.dataset.v; stSide(); break;
+    case 'st-queue': go('queue'); break;
+    case 'st-hist': el.disabled = true; try{ await api(BASE+'/api/studio/request', {action:el.dataset.v, project_id:id}); await stLoad(true); }catch(e){ el.disabled = false; toast(e.message); } break;
     case 'st-clear': stPick('', ''); break;
     case 'st-tab': SD.tab = el.dataset.v; stRender(); break;
     case 'st-flt': $('stFlt').classList.toggle('open'); break;

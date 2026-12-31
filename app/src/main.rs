@@ -221,6 +221,17 @@ enum StudioCmd {
         #[arg(long)]
         take_over: bool,
     },
+    /// The changes people and agents asked for that aren't answered yet, oldest first, as JSON.
+    Requests,
+    /// Answer a request, once its change is saved in the studio's own file.
+    Answer {
+        id: String,
+        #[arg(value_parser = ["applied", "refused"])]
+        state: String,
+        /// Why, for a refusal.
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -783,6 +794,14 @@ async fn client_cmd(paths: &Paths, cmd: Cmd, custom_home: bool) -> Result<()> {
                 Some(a) => println!("{who}'s central AI: {a}"),
                 None => println!("{who} has no central AI. Choose one: starling central <agent@device> (or Central in the console)"),
             }
+        }
+        Cmd::Studio { cmd: StudioCmd::Requests } => {
+            let r = c.call("studio_requests", json!({})).await?;
+            println!("{}", serde_json::to_string_pretty(&r["requests"])?);
+        }
+        Cmd::Studio { cmd: StudioCmd::Answer { id, state, note } } => {
+            c.call("studio_answer", json!({"id": id, "state": state, "note": note})).await?;
+            println!("{state}");
         }
         Cmd::Studio { cmd: StudioCmd::Push { file, files, take_over } } => {
             let text = std::fs::read_to_string(&file).with_context(|| format!("can't read {}", file.display()))?;

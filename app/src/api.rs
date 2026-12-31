@@ -488,6 +488,10 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         // ---------- The studio map (studio.rs) ----------
         "studio_push" => crate::studio::push(d, p).await?,
         "studio_get" => crate::studio::get(d)?,
+        "studio_request" | "studio_requests" | "studio_answer" => {
+            let by = if is_human { d.central_human(&who) } else { my_addr.clone() };
+            crate::studio::call(d, method, &by, is_human, p).await?
+        }
         // ---------- share keys: sending from other apps' Share menus (an Apple Shortcut) ----------
         "share_keys" => {
             let h = &d.central_human(caller.human().ok_or_else(|| anyhow!("only a human can see share keys"))?);

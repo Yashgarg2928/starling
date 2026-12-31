@@ -36,7 +36,6 @@ const KINDS: [(&str, &str); 6] = [
 const FEED: &str = "feed/last";
 const MAX_REC: usize = 250 * 1024;
 const MAX_RECS: usize = 5000;
-/// Deletions are forgotten after this long.
 /// Setting: the files this laptop may serve, {"<project>/<file id>": "<real path>"}. Never synced.
 const SERVES: &str = "studio_files";
 /// Setting: the folder they must be in.
@@ -46,6 +45,12 @@ const TYPES: [&str; 24] = [
     "md", "txt", "json", "csv", "srt", "vtt", "pdf", "png", "jpg", "jpeg", "gif", "webp", "avif", "mp3", "wav", "m4a", "aac", "ogg", "opus",
     "flac", "mp4", "m4v", "mov", "webm",
 ];
+/// What a change to the studio can be about, see `request`.
+const ACTIONS: [&str; 6] = ["project_add", "project_update", "stage", "file", "history", "bring_back"];
+const MAX_OPEN_REQUESTS: usize = 300;
+/// Answered requests are kept this long.
+const KEEP_ANSWERED: i64 = 7 * 86_400_000;
+/// Deletions are forgotten after this long.
 const KEEP_DELETED: i64 = 30 * 86_400_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -66,7 +71,7 @@ impl Store {
     /// Save a record if it's new here or newer than ours. True if it changed.
     pub fn studio_put(&self, r: &Rec) -> Result<bool> {
         let json = serde_json::to_string(&r.item)?;
-        let ok = r.id == FEED || r.id.split_once('/').is_some_and(|(k, i)| KINDS.iter().any(|x| x.0 == k) && good_id(i));
+        let ok = r.id == FEED || r.id.split_once('/').is_some_and(|(k, i)| (k == "request" || KINDS.iter().any(|x| x.0 == k)) && good_id(i));
         if !ok || !r.item.is_object() || json.len() > MAX_REC || (r.deleted && r.updated_at < now_ms() - KEEP_DELETED) {
             return Ok(false);
         }
@@ -290,13 +295,17 @@ fn apply(store: &Store, state: &Value, device: &str, take_over: bool) -> Result<
         put(id, item.clone(), false)?;
     }
     for (id, o) in &old {
-        if !o.deleted && id != FEED && !new.contains_key(id) {
+        if !o.deleted && id != FEED && !id.starts_with("request/") && !new.contains_key(id) {
             removed += 1;
             put(id, json!({}), true)?;
         }
     }
     let name: String = st(&state["studio"], "name").trim().chars().take(60).collect();
-    put(FEED, json!({"device": device, "at": now, "name": name}), false)?;
+    let mut feed = json!({"device": device, "at": now, "name": name});
+    if !st(state, "owner").is_empty() {
+        feed["owner"] = state["owner"].clone(); // the agent that keeps the studio
+    }
+    put(FEED, feed, false)?;
     Ok((changed, json!({"added": added, "updated": updated, "removed": removed, "total": new.len(), "warnings": warnings})))
 }
 
@@ -457,6 +466,138 @@ pub async fn push(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
+fn requests(rows: &[Rec]) -> Vec<&Rec> {
+    let mut l: Vec<&Rec> = rows.iter().filter(|r| !r.deleted && r.id.starts_with("request/")).collect();
+    l.sort_by_key(|r| (r.item["at"].as_i64().unwrap_or(0), r.id.clone()));
+    l
+}
+
+/// Ask for a change to the studio. The map comes from one laptop's file, so a change made
+/// here would be undone by the next push: instead it's kept as a request, which that laptop's
+/// builder reads (`starling studio requests`), puts in its file and answers.
+fn request(store: &Store, by: &str, human: bool, p: &Value) -> Result<Rec> {
+    let rows = store.studio_rows()?;
+    let feed = rows.iter().find(|r| r.id == FEED).ok_or_else(|| anyhow!("there is no studio here yet"))?;
+    let (action, project, stage) = (st(p, "action"), st(p, "project_id"), st(p, "stage_id"));
+    if !ACTIONS.contains(&action) {
+        bail!("action must be one of: {}", ACTIONS.join(", "));
+    }
+    if matches!(action, "history" | "bring_back") && !human && st(&feed.item, "owner") != by {
+        bail!("only a person, or the agent that keeps the studio, can move a project to or from history");
+    }
+    if !good_id(project) || (!stage.is_empty() && !good_id(stage)) {
+        bail!("project_id and stage_id: letters, numbers, - _ and . only, up to 80");
+    }
+    let known = rows.iter().any(|r| !r.deleted && r.id == format!("project/{project}"));
+    if known == (action == "project_add") {
+        bail!("{} project {project}", if known { "there is already a" } else { "there is no" });
+    }
+    if action == "stage" && stage.is_empty() {
+        bail!("say which step: stage_id");
+    }
+    let mut set = if p["set"].is_null() { json!({}) } else { p["set"].clone() };
+    if !set.is_object() || serde_json::to_string(&set)?.len() > 20_000 {
+        bail!("set must be an object with the fields to change, up to 20 KB");
+    }
+    if action == "stage" {
+        if let Some(o) = set.as_object_mut() {
+            if let Some(v) = o.remove("status") {
+                o.entry("state").or_insert(v); // the file calls it state
+            }
+        }
+    }
+    if matches!(action, "project_add" | "project_update" | "stage" | "file") && set.as_object().is_some_and(|o| o.is_empty()) {
+        bail!("set is empty: nothing to change");
+    }
+    hide_emails(&mut set, &mut 0);
+    let mut note = json!(st(p, "note").trim().chars().take(1000).collect::<String>());
+    hide_emails(&mut note, &mut 0);
+    let open: Vec<&Rec> = requests(&rows).into_iter().filter(|r| st(&r.item, "state") == "open").collect();
+    // Asked twice (a second tap): the first one stands.
+    if let Some(r) = open.iter().find(|r| st(&r.item, "action") == action && st(&r.item, "project_id") == project && st(&r.item, "stage_id") == stage && r.item["set"] == set) {
+        return Ok((*r).clone());
+    }
+    if open.len() >= MAX_OPEN_REQUESTS {
+        bail!("{MAX_OPEN_REQUESTS} requests are already waiting for the studio");
+    }
+    let (id, now) = (ulid::Ulid::generate().to_string(), now_ms());
+    let msg: String = st(p, "msg_id").chars().take(80).collect();
+    let item = json!({"id": id, "action": action, "project_id": project, "stage_id": stage, "set": set, "note": note, "msg_id": msg, "by": by, "at": now, "state": "open"});
+    let r = Rec { id: format!("request/{id}"), item, updated_at: now, deleted: false };
+    store.studio_put(&r)?;
+    Ok(r)
+}
+
+/// The studio's word on a request. Also forgets requests answered long ago.
+fn answer(store: &Store, device: &str, by: &str, human: bool, p: &Value) -> Result<Vec<Rec>> {
+    let (id, state) = (st(p, "id"), st(p, "state"));
+    if !["applied", "refused"].contains(&state) {
+        bail!("answer applied or refused");
+    }
+    let rows = store.studio_rows()?;
+    let feed = rows.iter().find(|r| r.id == FEED).map(|r| r.item.clone()).unwrap_or_default();
+    if st(&feed, "device") != device {
+        bail!("requests are answered on {}, which feeds the studio", st(&feed, "device"));
+    }
+    if !human && st(&feed, "owner") != by {
+        bail!("only a person, or the agent that keeps the studio, can answer requests");
+    }
+    let now = now_ms();
+    let mut out = vec![];
+    for r in requests(&rows) {
+        let mut r = r.clone();
+        if r.item["id"] == id {
+            if st(&r.item, "state") == state {
+                return Ok(vec![]); // answered already
+            }
+            r.item["state"] = json!(state);
+            r.item["answer"] = json!(st(p, "note").trim().chars().take(1000).collect::<String>());
+            r.item["answered_at"] = json!(now);
+        } else if r.item["answered_at"].as_i64().is_some_and(|t| t < now - KEEP_ANSWERED) {
+            (r.item, r.deleted) = (json!({}), true);
+        } else {
+            continue;
+        }
+        r.updated_at = now.max(r.updated_at + 1);
+        store.studio_put(&r)?;
+        out.push(r);
+    }
+    if !out.iter().any(|r| r.item["id"] == id) {
+        bail!("no request {id}");
+    }
+    Ok(out)
+}
+
+/// studio_request, studio_requests and studio_answer.
+pub async fn call(d: &Arc<Daemon>, method: &str, by: &str, human: bool, p: &Value) -> Result<Value> {
+    let changed = match method {
+        "studio_request" => vec![request(&d.store, by, human, p)?],
+        "studio_answer" => answer(&d.store, &d.name, by, human, p)?,
+        _ => {
+            let rows = d.store.studio_rows()?;
+            return Ok(json!({"requests": requests(&rows).into_iter().filter(|r| st(&r.item, "state") == "open").map(|r| &r.item).collect::<Vec<_>>()}));
+        }
+    };
+    let out = json!({"request": changed.iter().find(|r| !r.deleted).map(|r| &r.item)});
+    for b in batches(changed) {
+        d.push_studio(b).await;
+    }
+    Ok(out)
+}
+
+/// Whether a queue task may point at this project (and step).
+pub fn check_link(store: &Store, project: &str, stage: &str) -> Result<()> {
+    if project.is_empty() {
+        return if stage.is_empty() { Ok(()) } else { bail!("stage_id needs a project_id") };
+    }
+    let rows = store.studio_rows()?;
+    let p = rows.iter().find(|r| !r.deleted && r.id == format!("project/{project}")).ok_or_else(|| anyhow!("there is no project {project} in the studio"))?;
+    if !stage.is_empty() && !p.item["stages"].as_array().into_iter().flatten().any(|s| st(s, "id") == stage) {
+        bail!("project {project} has no step {stage}");
+    }
+    Ok(())
+}
+
 /// The whole map, with what Starling itself knows about each agent that is on the mesh.
 pub fn get(d: &Daemon) -> Result<Value> {
     let mut live: HashMap<String, Value> = HashMap::new();
@@ -468,11 +609,15 @@ pub fn get(d: &Daemon) -> Result<Value> {
         let status = if now - r.updated_at > 90_000 { "offline".to_string() } else { r.status.clone() };
         live.insert(r.addr.clone(), json!({"status": status, "activity": r.activity}));
     }
-    let mut out = json!({"now": now, "feed": null});
+    let rows = d.store.studio_rows()?;
+    // Open ones, and the last day's answers, so a button can say what became of it.
+    let asked: Vec<&Value> = requests(&rows).into_iter().map(|r| &r.item).filter(|i| i["answered_at"].as_i64().is_none_or(|t| t > now - 86_400_000)).collect();
+    let tasks: Vec<Value> = d.store.tasks()?.iter().filter(|t| !t.closed() && !t.project_id.is_empty()).map(crate::queue::view).collect();
+    let mut out = json!({"now": now, "feed": null, "requests": asked, "tasks": tasks});
     for (_, list) in KINDS {
         out[list] = json!([]);
     }
-    for r in d.store.studio_rows()?.into_iter().filter(|r| !r.deleted) {
+    for r in rows.into_iter().filter(|r| !r.deleted) {
         let kind = r.id.split('/').next().unwrap_or("");
         if r.id == FEED {
             out["feed"] = r.item;
@@ -506,6 +651,36 @@ mod tests {
             "agents": [{"id": "w1", "name": "w1", "team_id": "a", "device_id": "box", "project_id": "p", "stage_id": "s1", "status": "running", "activity": "mail x@y.com now"}],
             "projects": [{"id": "p", "title": "P", "status": "active", "stages": [
                 {"id": "s1", "team_id": "a", "state": "active"}, {"id": "s2", "team_id": "b", "state": "next", "after": ["s1"]}]}]})
+    }
+
+    #[test]
+    fn requests_wait_for_the_studio_and_survive_pushes() {
+        let s = store();
+        let mut f = file();
+        f["owner"] = json!("v@pc");
+        assert!(request(&s, "a@mac", false, &json!({"action": "history", "project_id": "p"})).is_err());
+        apply(&s, &f, "pc", false).unwrap();
+        let bad = |by: &str, human, p: Value| request(&s, by, human, &p).unwrap_err().to_string();
+        assert!(bad("a@mac", false, json!({"action": "history", "project_id": "p"})).contains("only a person"));
+        assert!(bad("a@mac", false, json!({"action": "stage", "project_id": "nope", "stage_id": "s1", "set": {"state": "done"}})).contains("no project"));
+        assert!(bad("a@mac", false, json!({"action": "project_add", "project_id": "p", "set": {"title": "x"}})).contains("already"));
+        assert!(bad("a@mac", false, json!({"action": "stage", "project_id": "p", "stage_id": "s1"})).contains("empty"));
+        let r = request(&s, "a@mac", false, &json!({"action": "stage", "project_id": "p", "stage_id": "s1", "set": {"status": "done"}, "note": "from x@y.com"})).unwrap();
+        assert_eq!((&r.item["set"], r.item["note"].as_str()), (&json!({"state": "done"}), Some("from [email]")));
+        let h = request(&s, "yash", true, &json!({"action": "history", "project_id": "p"})).unwrap();
+        assert_eq!(request(&s, "yash", true, &json!({"action": "history", "project_id": "p"})).unwrap().id, h.id);
+        request(&s, "v@pc", false, &json!({"action": "bring_back", "project_id": "p"})).unwrap();
+        // The next push leaves them alone.
+        assert_eq!(apply(&s, &f, "pc", false).unwrap().1["removed"], 0);
+        assert_eq!(requests(&s.studio_rows().unwrap()).len(), 3);
+        let id = r.item["id"].clone();
+        assert!(answer(&s, "mac", "yash", true, &json!({"id": id, "state": "applied"})).is_err());
+        assert!(answer(&s, "pc", "a@pc", false, &json!({"id": id, "state": "applied"})).is_err());
+        assert!(answer(&s, "pc", "yash", true, &json!({"id": "zz", "state": "applied"})).is_err());
+        assert_eq!(answer(&s, "pc", "v@pc", false, &json!({"id": id, "state": "refused", "note": "no"})).unwrap()[0].item["answer"], "no");
+        assert!(answer(&s, "pc", "v@pc", false, &json!({"id": id, "state": "refused"})).unwrap().is_empty());
+        assert!(check_link(&s, "p", "s2").is_ok() && check_link(&s, "", "").is_ok());
+        assert!(check_link(&s, "p", "zz").is_err() && check_link(&s, "zz", "").is_err() && check_link(&s, "", "s1").is_err());
     }
 
     #[test]

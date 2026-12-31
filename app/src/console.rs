@@ -82,6 +82,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/queue", post(queue_post))
         .route("/api/studio", get(studio_get))
         .route("/api/studio/file", get(studio_file))
+        .route("/api/studio/request", post(studio_request))
         .route("/api/mind/file", get(mind_file))
         // Without the service worker (not installed yet) a share lands here: just open the app.
         .route("/share-target", post(|| async { (StatusCode::SEE_OTHER, [(header::LOCATION, "./")]) }))
@@ -1217,6 +1218,12 @@ async fn studio_file(State(d): State<Arc<Daemon>>, method: Method, headers: Head
         res.headers_mut().insert(header::CONTENT_RANGE, r.parse().map_err(|e: header::InvalidHeaderValue| err(e.into()))?);
     }
     Ok(res)
+}
+
+/// Ask for a change to the studio (Move to history, Bring back).
+async fn studio_request(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(p): Json<Value>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "studio_request", &p).await.map_err(err)?))
 }
 
 /// The studio map (read only here: it is fed by `starling studio push`).
