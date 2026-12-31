@@ -96,7 +96,7 @@ For notifications on the phone: tap your name, then **Notifications**, then turn
 | Command | What it does |
 |---|---|
 | `starling setup --as <name>` | Set up this laptop in one go (safe to re-run); `--remove` disconnects Claude Code |
-| `starling open` | Open the console in your browser, signed in, with the Setup screen |
+| `starling open` | Open the console in your browser, signed in |
 | `starling relay [URL] [--off]` | The phone relay: status and phone link, or change it |
 | `starling agents` | All agents on all devices, with status |
 | `starling send backend@mbp-office "text" --file ./x.zip` | Message an agent (as `me`, or `--as yash`) |

@@ -510,7 +510,7 @@ button.strow:hover{background:var(--s2)}
 @media (min-width:900px){ .stbar .fl{display:none} }
 
 /* ---------- icons, Central button, floating window ---------- */
-.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+svg.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #centralBtn{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border-radius:10px;font-weight:600;font-size:14px;color:var(--dim)}
 #centralBtn:hover,#centralBtn.on{background:var(--s1);color:var(--text)}
 #float{position:fixed;inset:0;z-index:15;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
@@ -521,9 +521,9 @@ button.strow:hover{background:var(--s2)}
 #floatBody .vh h1{display:none}
 #floatBody .vh{padding:2px 16px 4px}
 #floatBody .vh:not(:has(.sub)){display:none}
-.mrow{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 10px;margin:0 -10px;width:calc(100% + 20px);border-radius:10px;font-weight:600;font-size:15px;text-align:left}
-.mrow .ic{color:var(--dim)}
-.mrow:hover{background:var(--s2)}
+.prow{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 10px;margin:0 -10px;width:calc(100% + 20px);border-radius:10px;font-weight:600;font-size:15px;text-align:left}
+.prow .ic{color:var(--dim)}
+.prow:hover{background:var(--s2)}
 .mline{height:1px;background:var(--line);margin:8px 0}
 
 /* ---------- desktop ---------- */
@@ -2421,13 +2421,13 @@ function accountSheet(){
   const me = meName(), devs = S.devices||[];
   sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">${avatar(me,44)}<div><h2>${esc(title(me))}</h2><div class="sub">Signed in on ${esc(S.device)}${S.me.owner?' with the owner token':''}</div></div></div>
     <div id="qrBox"></div>
-    ${S.me.admin?`<button class="mrow" data-act="float" data-v="setup"><svg class="ic"><use href="#i-setup"/></svg>Setup</button>`:''}
-    <button class="mrow" data-act="float" data-v="activity"><svg class="ic"><use href="#i-activity"/></svg>Activity</button>
+    ${S.me.admin?`<button class="prow" data-act="float" data-v="setup"><svg class="ic"><use href="#i-setup"/></svg>Setup</button>`:''}
+    <button class="prow" data-act="float" data-v="activity"><svg class="ic"><use href="#i-activity"/></svg>Activity</button>
     <div class="mline"></div>
-    <button class="mrow" data-act="qr"><svg class="ic"><use href="#i-phone"/></svg>Sign in on another phone</button>
-    <button class="mrow" data-act="notif"><svg class="ic"><use href="#i-bell"/></svg>Notifications</button>
-    <button class="mrow" data-act="signing"><svg class="ic"><use href="#i-sign"/></svg>Signing</button>
-    <button class="mrow" data-act="sharing"><svg class="ic"><use href="#i-share"/></svg>Share from other apps</button>
+    <button class="prow" data-act="qr"><svg class="ic"><use href="#i-phone"/></svg>Sign in on another phone</button>
+    <button class="prow" data-act="notif"><svg class="ic"><use href="#i-bell"/></svg>Notifications</button>
+    <button class="prow" data-act="signing"><svg class="ic"><use href="#i-sign"/></svg>Signing</button>
+    <button class="prow" data-act="sharing"><svg class="ic"><use href="#i-share"/></svg>Share from other apps</button>
     <div class="mline" style="margin-bottom:14px"></div>
     <div class="sub" style="margin-bottom:4px">Laptops</div>
     ${devs.map(d=>`<div class="row"><span class="dot ${d.online?'working':'offline'}"></span>${esc(d.name)}<span class="r">${d.is_self?'this one':d.online?'online':'offline'}</span></div>`).join('')}
