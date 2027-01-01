@@ -233,6 +233,8 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
     let (caller, admin) = who(&d, &method, &headers)?;
     let agents = dispatch(&d, &Caller::Owner, "list_agents", &json!({})).await.map_err(err)?;
     let paused = d.paused.load(std::sync::atomic::Ordering::SeqCst);
+    // The recent traffic has no gaps from here on; the extras below it can be much older.
+    let mut recent_from = None;
     let mut msgs = if q.since > 0 {
         d.store.changed_since(q.since, 2000).map_err(err)?
     } else {
@@ -240,6 +242,7 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         // scrolls back), plus anything still unread by any human. Kept small: on a phone it all
         // travels through the relay before anything shows.
         let mut v = d.store.recent(150).map_err(err)?;
+        recent_from = v.first().map(|m| m.env.created_at);
         for h in d.human_names() {
             v.extend(d.store.human_inbox(&h, true, 200).map_err(err)?);
         }
@@ -278,6 +281,7 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         "agents": agents["agents"],
         "devices": devices,
         "messages": msgs,
+        "recent_from": recent_from,
         "cursor": cursor,
         "full": q.since == 0,
     })))

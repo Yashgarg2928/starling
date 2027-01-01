@@ -782,6 +782,7 @@ let cursor = 0, sorted = [], dirty = true;
 let route = {v:'agents'};
 const ui = {drafts:{}, files:{}, filter:'all', othersOpen:false, open:new Set(), pickName:null,
   vplay:new Set(),   // videos the person tapped to play
+  gapless:{},        // per conversation ('' = all traffic): everything since this time is loaded
   noOlder:{},        // conversations ('' = all traffic) with nothing older on the laptop
   acShow:250,        // how many events Activity shows
   panes: JSON.parse(localStorage.getItem('starling_panes')||'[]'), // wide screens: the chats side by side
@@ -867,7 +868,7 @@ async function refresh(){
   if (my === seq) inflight = false;
   if (my < applied) return; // an older request finished after a newer one
   applied = my; fails = 0;
-  if (r.full) M.clear();
+  if (r.full){ M.clear(); ui.gapless = r.recent_from ? {'': r.recent_from} : {}; ui.noOlder = {}; loadingOlder = new Set(); }
   for (const m of r.messages){ M.set(m.id, m); }
   if (r.messages.length || r.full) dirty = true;
   if (grpSaving && S) r.groups = S.groups; // a change on its way isn't undone by an older answer
@@ -875,6 +876,8 @@ async function refresh(){
   netState(null);
   $('login').classList.add('hidden'); $('conn').classList.add('hidden'); $('app').classList.remove('hidden');
   try{ render(); }catch(e){ reportError(e); }
+  // Chats that were already open start over from their latest page.
+  if (r.full) for (const t of document.querySelectorAll('.thread')) loadOlder(t.dataset.addr);
 }
 // Connection state: a full screen until the first load arrives (never a blank page), then a
 // thin bar above the app while the laptop can't be reached. Polling keeps retrying meanwhile.
@@ -1736,11 +1739,15 @@ function mountThread(v, addr){
   if (ui.tab[addr] === 'work') showTab(th, 'work');
   // Opening the chat is what makes its new messages "seen": remember where they started.
   ui.seenFrom[addr] = unreadFrom(addr)[0]?.id || null;
-  // Scrolled to the top: fetch the earlier part of this conversation from the laptop.
-  mb.addEventListener('scroll', ()=>{ if (mb.scrollTop < 60 && !ui.noOlder[addr]) loadOlder(addr); }, {passive:true});
+  // Scrolled up to where the loaded part starts: fetch the page before it from the laptop.
+  mb.addEventListener('scroll', ()=>{
+    const l = mb.querySelector(':scope > .older'); if (!l) return;
+    const a = l.getBoundingClientRect(), b = mb.getBoundingClientRect();
+    if (a.bottom > b.top - 60 && a.top < b.bottom) loadOlder(addr);
+  }, {passive:true});
   renderPend(addr); renderReply(addr);
-  // Nothing of this conversation in the recent traffic we loaded: fetch its latest page.
-  if (!msgs().some(m=>m.from===addr || m.to===addr)) loadOlder(addr);
+  // What is loaded may be only an old card and the last few messages: fetch its latest page.
+  if (ui.gapless[addr] === undefined) loadOlder(addr);
 }
 // The chat is on screen: its messages to me count as seen (synced to every device).
 const seeing = new Set();
@@ -2754,8 +2761,12 @@ function updateThread(v, addr){
   const atBottom = box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const items = []; let lastDay = '', prev = '';
   const inCe = v.id==='ceBody'; // Central stays as it was, for now (Yash, 31 Dec)
-  if (!ui.noOlder[addr]) items.push({k:'older', _cls:'older', h:`<button class="link" data-act="older" data-a="${esc(addr)}">Earlier messages</button>`});
+  // "Earlier messages" stands where the loaded part starts. Above it there can be older cards
+  // and unread messages, with more in between that isn't loaded yet.
+  const from = ui.gapless[addr] ?? 0;
+  let older = ui.noOlder[addr] ? null : {k:'older', _cls:'older', h:`<button class="link" data-act="older" data-a="${esc(addr)}">Earlier messages</button>`};
   for (const m of list){
+    if (older && m.created_at >= from){ items.push(older); older = null; }
     const d = dayLabel(m.created_at); if (d!==lastDay){ lastDay=d; items.push({k:'d'+d, _cls:'day', h:esc(d)}); }
     if (m.id === ui.seenFrom[addr]) items.push({k:'new', _cls:'newdiv', h:'New'});
     const human = isHuman(m.from) || isHuman(m.to);
@@ -2901,7 +2912,8 @@ MOUNT.activity = v => { v.innerHTML = `<div class="vh"><h1>Activity</h1></div><d
   <button class="chip" data-act="filter" data-f="all">All</button><button class="chip" data-act="filter" data-f="agents">Agents only</button><button class="chip" data-act="filter" data-f="files">Files</button></div><div id="acList"></div>`; };
 UPDATE.activity = v => {
   v.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c.dataset.f===ui.filter));
-  let l = msgs();
+  let l = msgs().filter(m=>m.created_at >= (ui.gapless[''] ?? 0));
+  const hidden = l.length > ui.acShow;
   if (ui.filter==='agents') l = l.filter(m=>!isHuman(m.from) && !isHuman(m.to));
   if (ui.filter==='files') l = l.filter(m=>(m.attachments||[]).length);
   l = l.slice(-ui.acShow).reverse();
@@ -2911,7 +2923,7 @@ UPDATE.activity = v => {
     return {k:m.id, _cls:'ev', a:agent, h:`<div class="hd" data-act="open" data-a="${esc(agent)}"><b>${nm(m.from)}</b> to <b>${nm(m.to, true)}</b><span class="tm">${ago(m.created_at)}${mark(m)}</span></div>${m.body?`<div class="t">${esc(mdPlain(m.body))}</div>`:''}${filesHtml(m, false)}`};
   });
   if (!items.length) items.push({k:'e', _cls:'empty', h: ui.filter==='files'?'No files yet.':'Nothing yet.'});
-  if (!ui.noOlder['']) items.push({k:'more', _cls:'older', h:'<button class="link" data-act="older" data-a="">Show earlier</button>'});
+  if (hidden || !ui.noOlder['']) items.push({k:'more', _cls:'older', h:'<button class="link" data-act="older" data-a="">Show earlier</button>'});
   sync($('acList'), items, i=>i.k, i=>i.h);
 };
 
@@ -3302,27 +3314,36 @@ document.addEventListener('click', async e=>{
     default: if (act.startsWith('su-')) setupAction(act, el);
   }
 });
-// The first load holds only recent traffic: fetch the page before the oldest message we have,
-// for one conversation (addr) or for all traffic ('').
-const loadingOlder = new Set();
+// The first load holds only recent traffic, plus cards and unread messages of any age. Fetch
+// the page before the part that is loaded without gaps (never before the oldest message we
+// happen to have), for one conversation (addr) or for all traffic ('').
+let loadingOlder = new Set();
 async function loadOlder(addr){
+  if (!addr && ui.noOlder['']){ ui.acShow = Infinity; return render(); }
   if (loadingOlder.has(addr) || ui.noOlder[addr]) return;
-  loadingOlder.add(addr);
-  const have = addr ? msgs().filter(m=>m.from===addr || m.to===addr) : msgs();
-  const before = have.length ? have[0].created_at : Date.now();
-  const box = addr ? threadsOf(addr)[0]?.querySelector('.thMsgs') : null;
-  const prevH = box ? box.scrollHeight : 0, prevTop = box ? box.scrollTop : 0;
+  const run = ui.gapless, busy = loadingOlder; busy.add(addr);
+  const before = run[addr] ?? Number.MAX_SAFE_INTEGER;
   try{
-    const r = await api(`${BASE}/api/history?before=${before}&addr=${encodeURIComponent(addr)}`);
+    // +1: others sent in the same millisecond as the oldest one may not have fit on its page.
+    const ask = at => api(`${BASE}/api/history?before=${at}&addr=${encodeURIComponent(addr)}`);
+    let r = await ask(before + (run[addr] ? 1 : 0));
+    if (run[addr] && r.more && r.messages[0].created_at >= before) r = await ask(before);
+    if (ui.gapless !== run) return; // everything was loaded afresh meanwhile
     for (const m of r.messages){ if (!M.has(m.id)) M.set(m.id, m); }
-    if (r.messages.length) dirty = true;
+    if (r.messages.length){ dirty = true; run[addr] = r.messages[0].created_at; }
     if (!r.more) ui.noOlder[addr] = true;
-    if (!addr) ui.acShow += 100;
+    if (!addr) ui.acShow = Math.max(ui.acShow, msgs().filter(m=>m.created_at >= (run[''] ?? 0)).length);
+    // Keep what the person is looking at in place while messages appear above it.
+    const keep = addr ? threadsOf(addr).map(t=>{
+      const box = t.querySelector('.thMsgs'), top = box.getBoundingClientRect().top;
+      if (box._first || box.scrollHeight - box.scrollTop - box.clientHeight < 80) return null; // at the end: it stays there
+      const el = [...box.children].find(c=>!c.matches('.older,.day') && c.getBoundingClientRect().bottom > top);
+      return el && {box, el, y: el.getBoundingClientRect().top};
+    }).filter(Boolean) : [];
     render();
-    // Keep what the person was looking at in place while earlier messages appear above it.
-    if (box && box.isConnected) box.scrollTop = prevTop + (box.scrollHeight - prevH);
+    for (const {box, el, y} of keep) if (el.isConnected) box.scrollTop += el.getBoundingClientRect().top - y;
   }catch(e){ toast(e.message); }
-  finally{ loadingOlder.delete(addr); }
+  finally{ busy.delete(addr); }
 }
 function openThread(addr){
   if (wide()){ openInPane(addr); FULL.includes(route.v) ? go('agents') : render(); return; }
