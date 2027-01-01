@@ -606,6 +606,16 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
             let agent = d.set_central(&h, &s(p, "agent").unwrap_or_default()).await?;
             json!({"human": h, "agent": if agent.is_empty() { None } else { Some(agent) }})
         }
+        // ---------- a human's own groups of chats (console) ----------
+        "groups_get" => {
+            human_only(caller)?;
+            json!(d.store.groups_of(&d.central_human(&who))?)
+        }
+        "groups_set" => {
+            human_only(caller)?;
+            let list = serde_json::from_value(p["groups"].clone()).map_err(|e| anyhow!("bad groups: {e}"))?;
+            json!(d.set_groups(&d.central_human(&who), list, p["base"].as_i64().unwrap_or(0)).await?)
+        }
         // Does this laptop trust teammates' agents? (Any caller: agents' tools read it.)
         "trust_get" => json!({"team": d.team_trust()}),
         "trust_set" => {

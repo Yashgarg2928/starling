@@ -126,6 +126,8 @@ impl Store {
                 hash TEXT PRIMARY KEY, human TEXT NOT NULL, created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS central (
                 human TEXT PRIMARY KEY, agent TEXT NOT NULL, updated_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS chat_groups (
+                human TEXT PRIMARY KEY, groups TEXT NOT NULL, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS humans (
                 name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, updated_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0);

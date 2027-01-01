@@ -60,6 +60,29 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:0 0 auto;display:inline-block}
 .dot.working{background:var(--green)} .dot.listening{background:var(--blue)} .dot.offline{background:#2b3140}
 .grp{padding:16px 16px 6px;font-size:12.5px;font-weight:600;color:var(--faint);display:flex;gap:8px;align-items:center}
+/* the person's own groups of chats */
+.vh .act+.act{margin-left:0}
+.gc-blue{--gc:#5aa7ff} .gc-teal{--gc:#3fc9c0} .gc-green{--gc:#3ecf7a} .gc-yellow{--gc:#f0cf4f} .gc-orange{--gc:#f59a4b} .gc-red{--gc:#ff6b6b} .gc-pink{--gc:#f58ac0} .gc-purple{--gc:#b08cff}
+.grp.cg{padding:12px 8px 2px 16px;gap:0;color:var(--dim);font-size:13.5px}
+.grp.cg .gfold{flex:1;min-width:0;min-height:40px;display:flex;align-items:center;gap:9px;text-align:left}
+.grp.cg .gfold>i{width:10px;height:10px;border-radius:3px;background:var(--gc);flex:0 0 auto}
+.grp.cg .gn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.grp.cg .gz{color:var(--faint);font-weight:500}
+.grp.cg .gfold svg{width:14px;height:14px;color:var(--faint);flex:0 0 auto;transition:transform .15s}
+.grp.cg.open .gfold svg{transform:rotate(90deg)}
+.grp.cg .gedit{width:44px;height:40px;display:grid;place-items:center;color:var(--faint);border-radius:10px}
+.grp.cg .gedit:hover{color:var(--text);background:var(--s1)}
+.grp.cg .gedit svg{width:18px;height:18px}
+.grp.into,.grp.cg.into{background:var(--s2)}
+.gnone{padding:2px 16px 10px;color:var(--faint);font-size:13px}
+.agent.ing{box-shadow:inset 3px 0 0 var(--gc)}
+.agent .nm .dv{color:var(--faint);font-weight:500;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gcols{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 6px}
+.gcols label{width:40px;height:40px;display:grid;place-items:center;cursor:pointer;position:relative}
+.gcols input{position:absolute;opacity:0}
+.gcols i{width:26px;height:26px;border-radius:8px;background:var(--gc)}
+.gcols input:checked+i{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--text)}
+.gcols input:focus-visible+i{outline:2px solid var(--blue);outline-offset:5px}
 .btn{height:40px;padding:0 14px;border-radius:10px;background:var(--s3);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px}
 .btn.pri{background:var(--text);color:var(--bg)}
 .btn:disabled{opacity:.45}
@@ -1374,28 +1397,81 @@ UPDATE.needs = v => {
 };
 
 // ---------- Agents ----------
-MOUNT.agents = v => { v.innerHTML = `<div class="vh"><h1>Agents</h1><button class="act" data-act="newtask">New task</button></div><div id="agList"></div>`; };
+MOUNT.agents = v => { v.innerHTML = `<div class="vh"><h1>Agents</h1><button class="act" data-act="grp-new">New group</button><button class="act" data-act="newtask">New task</button></div><div id="agList"></div>`; };
 function lastOf(addr){ const l=msgs(); for(let i=l.length-1;i>=0;i--){ if(l[i].from===addr) return l[i]; } return null; }
 function asksMe(addr){ return needs().some(m=>m.from===addr); }
 function agentRowHtml(a){
   const [k, word] = stateOf(a), last = lastOf(a.address), un = unreadFrom(a.address).length;
   const line = a.activity || (last && (mdPlain(last.body||'') || (last.attachments||[]).map(x=>x.name).join(', '))) || a.description || word;
-  return `<span class="dot ${k}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(line)}</div></div>
+  return `<span class="dot ${k}"></span><div class="mid"><div class="nm">${esc(local(a.address))}${(S.devices||[]).length>1?`<span class="dv">${esc(a.device)}</span>`:''}</div><div class="ln">${esc(line)}</div></div>
     <div class="rt">${last?ago(last.created_at):''}<span style="display:flex;gap:6px;align-items:center">${asksMe(a.address)?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</span></div>`;
 }
+// The person's own groups (groups.rs): a name, a colour and its chats, the same on all their
+// devices. Which ones are folded is kept per device.
+const GCOLS = ['blue','teal','green','yellow','orange','red','pink','purple'];
+const MORE = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+const grpShut = new Set((localStorage.getItem('starling_grpshut')||'').split(',').filter(Boolean));
+const chatGroups = () => S?.groups?.groups || [];
+const gcol = g => 'gc-'+(GCOLS.includes(g.color) ? g.color : 'blue');
+function grpFold(id){ grpShut.has(id) ? grpShut.delete(id) : grpShut.add(id); localStorage.setItem('starling_grpshut', [...grpShut].join(',')); render(); }
+// Every change saves the whole list, made from the newest one this page has.
+async function saveGroups(list){ S.groups = await api(BASE+'/api/groups', {groups:list, base:S.groups?.updated_at||0}); render(); }
+async function moveChat(addr, gid){
+  const was = chatGroups().find(g=>g.chats.includes(addr))?.id || ''; if (was === gid) return;
+  try{ await saveGroups(chatGroups().map(g=>({...g, chats: g.chats.filter(c=>c!==addr).concat(g.id===gid ? [addr] : [])}))); }catch(e){ toast(e.message); }
+}
+function groupSheet(id){
+  const all = chatGroups(), g = all.find(x=>x.id===id), at = all.indexOf(g);
+  const col = g ? g.color : GCOLS.find(c=>!all.some(x=>x.color===c)) || 'blue';
+  const list = agents().slice().sort(byName);
+  sheet(`<h2>${g?'Edit group':'New group'}</h2><input class="field" id="grName" maxlength="40" placeholder="Name, e.g. Video team" autocomplete="off" value="${esc(g?.name||'')}">
+    <div class="gcols" role="radiogroup" aria-label="Color">${GCOLS.map(c=>`<label class="gc-${c}" title="${c}"><input type="radio" name="grCol" value="${c}" aria-label="${c}"${c===col?' checked':''}><i></i></label>`).join('')}</div>
+    <div class="sub" style="margin-top:8px">Chats in this group</div>
+    ${list.map(a=>{ const o = all.find(x=>x.chats.includes(a.address)); return `<label class="pick"><input type="checkbox" value="${esc(a.address)}"${g&&o===g?' checked':''}><span>${esc(local(a.address))} <span class="sub">${esc(a.device)}${o&&o!==g?` &middot; now in ${esc(o.name)}`:''}</span></span></label>`; }).join('')}
+    ${g?`<div style="display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:10px">${at>0?`<button class="link" data-act="grp-up" data-id="${esc(id)}">Move up</button>`:''}${at<all.length-1?`<button class="link" data-act="grp-down" data-id="${esc(id)}">Move down</button>`:''}<button class="link" data-act="grp-del" data-id="${esc(id)}">Delete group</button></div>`:''}
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="grp-save" data-id="${esc(id||'')}">Save</button></div>`);
+  if (!g && wide()) $('grName').focus();
+}
+async function saveGroup(id){
+  const name = $('grName').value.trim(); if (!name) return toast('Give the group a name');
+  const color = document.querySelector('#sheet input[name=grCol]:checked')?.value || 'blue';
+  const boxes = [...document.querySelectorAll('#sheet .pick input')], on = boxes.filter(b=>b.checked).map(b=>b.value), off = new Set(boxes.filter(b=>!b.checked).map(b=>b.value));
+  const list = chatGroups().map(g=>({...g, chats: g.chats.filter(c=>!on.includes(c))})), old = list.find(g=>g.id===id);
+  // Chats of this group that aren't in the list right now stay in it.
+  const chats = (old?.chats||[]).filter(c=>!off.has(c)).concat(on);
+  if (old) Object.assign(old, {name, color, chats}); else list.push({id: id || 'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), name, color, chats});
+  await saveGroups(list); closeSheet();
+}
+async function shiftGroup(id, by){
+  const l = chatGroups().slice(), i = l.findIndex(g=>g.id===id), j = i+by; if (i<0 || j<0 || j>=l.length) return;
+  [l[i], l[j]] = [l[j], l[i]]; await saveGroups(l); closeSheet();
+}
+const byName = (a, b) => local(a.address).localeCompare(local(b.address)) || a.address.localeCompare(b.address);
 UPDATE.agents = v => {
-  const box = $('agList'); const items = [];
-  const devs = S.devices||[]; const order = devs.map(d=>d.name);
-  const groups = {}; for (const a of agents()) (groups[a.device] ||= []).push(a);
-  const names = Object.keys(groups).sort((x,y)=>order.indexOf(x)-order.indexOf(y));
-  for (const d of names){
-    const di = devs.find(x=>x.name===d);
-    items.push({k:'g:'+d, _cls:'grp', h:`${esc(d)}${di&&!di.online?' &middot; offline':''}`});
-    for (const a of groups[d]) items.push({k:a.address, _cls:'agent'+((wide()&&ui.panes.includes(a.address))?' on':'')+(unreadFrom(a.address).length?' unread':''), a, h:agentRowHtml(a)});
+  const box = $('agList'), items = [], left = new Map(agents().slice().sort(byName).map(a=>[a.address, a]));
+  const row = (a, g) => items.push({k:a.address, g:g?.id||'', _cls:'agent'+((wide()&&ui.panes.includes(a.address))?' on':'')+(unreadFrom(a.address).length?' unread':'')+(g?' ing '+gcol(g):''), h:agentRowHtml(a)});
+  const groups = chatGroups();
+  for (const g of groups){
+    const l = [...left.values()].filter(a=>g.chats.includes(a.address)), open = !grpShut.has(g.id);
+    for (const a of l) left.delete(a.address);
+    const un = open ? 0 : l.reduce((n, a)=>n+unreadFrom(a.address).length, 0), ask = !open && l.some(a=>asksMe(a.address));
+    items.push({k:'g:'+g.id, g:g.id, _cls:'grp cg '+gcol(g)+(open?' open':''), h:`<button class="gfold" data-act="grp-fold" data-id="${esc(g.id)}" aria-expanded="${open}"><i></i><span class="gn">${esc(g.name)}</span><span class="gz">${l.length}</span>${IC.chev}${ask?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</button><button class="gedit" data-act="grp-edit" data-id="${esc(g.id)}" aria-label="Edit ${esc(g.name)}" title="Edit group">${MORE}</button>`});
+    if (open && !l.length) items.push({k:'n:'+g.id, g:g.id, _cls:'gnone', h:wide()?'Drag chats here':'No chats yet'});
+    if (open) for (const a of l) row(a, g);
   }
-  if (!items.length) items.push({k:'empty', _cls:'empty', h:'No agents yet. In any Claude Code chat, say <code>Join Starling as api</code>.'});
+  if (groups.length && left.size) items.push({k:'g:', g:'', _cls:'grp', h:'Not in a group'});
+  for (const a of left.values()) row(a, null);
+  if (!agents().length) items.push({k:'empty', g:'', _cls:'empty', h:'No agents yet. In any Claude Code chat, say <code>Join Starling as api</code>.'});
   sync(box, items, i=>i.k, i=>i.h, el=>{ if (el.dataset.k.includes('@')) el.draggable = true; });
+  items.forEach((it, i)=>{ box.children[i].dataset.g = it.g; });
 };
+// Drag a chat from the list onto a group (or onto "Not in a group") to move it there.
+let dragChat = '';
+const grpOver = e => dragChat && chatGroups().length ? e.target.closest?.('#agList > [data-g]') : null;
+const grpMark = g => document.querySelectorAll('#agList > .grp').forEach(x=>x.classList.toggle('into', x.dataset.g === g));
+document.addEventListener('dragover', e=>{ const t = grpOver(e); if (t){ e.preventDefault(); grpMark(t.dataset.g); } else if (dragChat) grpMark(null); });
+document.addEventListener('drop', e=>{ const t = grpOver(e); if (!t) return; e.preventDefault(); moveChat(dragChat, t.dataset.g); });
+document.addEventListener('dragend', ()=>{ dragChat = ''; grpMark(null); });
 
 // ---------- Thread ----------
 // One conversation. Several can be on screen at once (panes), so everything inside is found
@@ -2856,6 +2932,13 @@ document.addEventListener('click', async e=>{
     case 'st-io': SD.io.set(id, !el.dataset.o); stSide(); break;
     case 'st-ptab': SD.ptab = el.dataset.v; stSide(); break;
     case 'st-queue': go('queue'); break;
+    case 'grp-new': groupSheet(''); break;
+    case 'grp-edit': groupSheet(id); break;
+    case 'grp-fold': grpFold(id); break;
+    case 'grp-save': case 'grp-up': case 'grp-down':
+      el.disabled = true; try{ await (act==='grp-save' ? saveGroup(id) : shiftGroup(id, act==='grp-up' ? -1 : 1)); }catch(e){ toast(e.message); } finally{ el.disabled = false; } break;
+    case 'grp-del': if (!el.dataset.sure){ el.dataset.sure = 1; el.textContent = 'Delete it? The chats stay.'; break; }
+      try{ await saveGroups(chatGroups().filter(g=>g.id!==id)); closeSheet(); toast('Group deleted'); }catch(e){ toast(e.message); } break;
     case 'st-hist': el.disabled = true; try{ await api(BASE+'/api/studio/request', {action:el.dataset.v, project_id:id}); await stLoad(true); }catch(e){ el.disabled = false; toast(e.message); } break;
     case 'st-clear': stPick('', ''); break;
     case 'st-tab': SD.tab = el.dataset.v; stRender(); break;
@@ -3026,7 +3109,7 @@ function showDrop(e){
 let dragTile = -1;
 document.addEventListener('dragstart', e=>{
   const row = e.target.closest && e.target.closest('.agent[data-k]');
-  if (row && row.dataset.k.includes('@')){ e.dataTransfer.setData('text/plain', row.dataset.k); e.dataTransfer.effectAllowed = 'copyMove'; dragTile = -1; return; }
+  if (row && row.dataset.k.includes('@')){ e.dataTransfer.setData('text/plain', row.dataset.k); e.dataTransfer.effectAllowed = 'copyMove'; dragTile = -1; dragChat = row.dataset.k; return; }
   const th = e.target.closest && e.target.closest('#pane .tile .th');
   if (th){ dragTile = tileIndex(th); e.dataTransfer.setData('text/plain', 'tile:'+dragTile); e.dataTransfer.effectAllowed = 'move'; }
 });

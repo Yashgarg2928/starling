@@ -333,6 +333,32 @@ impl Daemon {
         self.store.humans().ok()?.into_iter().find(|h| !h.revoked && h.token_hash == hash).map(|h| h.name)
     }
 
+    /// Save a human's groups of chats (the whole list) and send them to the other laptops.
+    /// `base` is the version the change was made on: an older one is refused, so a second
+    /// window can't undo what the first just did.
+    pub async fn set_groups(&self, human: &str, list: Vec<crate::groups::Group>, base: i64) -> Result<crate::groups::Groups> {
+        if !self.is_human(human) {
+            bail!("no human named {human:?}");
+        }
+        let groups = crate::groups::clean(list)?;
+        let old = self.store.groups_of(human)?.updated_at;
+        if base != old {
+            bail!("your groups just changed in another window: try again");
+        }
+        let g = crate::groups::Groups { human: human.to_string(), groups, updated_at: now_ms().max(old + 1) };
+        self.store.merge_groups(&g)?;
+        self.new_msg.notify_waiters();
+        self.broadcast(Frame::Groups { list: vec![g.clone()] }).await;
+        Ok(g)
+    }
+
+    async fn push_groups(&self) {
+        match self.store.all_groups() {
+            Ok(list) if !list.is_empty() => self.broadcast(Frame::Groups { list }).await,
+            _ => {}
+        }
+    }
+
     async fn push_humans(&self) {
         if let Ok(humans) = self.store.humans() {
             self.broadcast(Frame::Humans { humans }).await;
@@ -340,6 +366,7 @@ impl Daemon {
         if let Ok(list) = self.store.centrals() {
             self.broadcast(Frame::Central { list }).await;
         }
+        self.push_groups().await;
         self.push_sign_keys().await;
         self.push_share_keys().await;
         self.push_aliases().await;
@@ -558,6 +585,14 @@ impl Daemon {
                 self.store.merge_central(&crate::proto::Central { human: c.human, agent: new_addr.clone(), updated_at: now })?;
             }
         }
+        // It stays in the groups people put it in.
+        for mut g in self.store.all_groups()? {
+            if crate::groups::rename(&mut g.groups, &old_addr, &new_addr) {
+                g.updated_at = now.max(g.updated_at + 1);
+                self.store.merge_groups(&g)?;
+            }
+        }
+        self.push_groups().await;
         info!("agent {old} renamed to {new}");
         self.push_directory().await;
         self.push_aliases().await;
@@ -2188,6 +2223,16 @@ impl Daemon {
                 let mut changed = false;
                 for x in list.iter().filter(|x| valid_name(&x.human)) {
                     changed |= self.store.merge_central(x)?;
+                }
+                if changed {
+                    self.new_msg.notify_waiters();
+                }
+            }
+            Frame::Groups { list } => {
+                let mut changed = false;
+                for g in list.into_iter().filter(|g| valid_name(&g.human)).take(100) {
+                    let Ok(groups) = crate::groups::clean(g.groups) else { continue };
+                    changed |= self.store.merge_groups(&crate::groups::Groups { groups, ..g })?;
                 }
                 if changed {
                     self.new_msg.notify_waiters();

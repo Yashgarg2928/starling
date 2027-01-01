@@ -70,6 +70,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/work", get(work))
         .route("/api/sign", post(sign))
         .route("/api/central", post(central))
+        .route("/api/groups", post(groups))
         .route("/api/history", get(history))
         .route("/api/signin-qr", post(signin_qr))
         .route("/api/upload", post(upload).layer(DefaultBodyLimit::disable()))
@@ -269,6 +270,7 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         "device": d.name,
         "humans": d.human_names(),
         "central": dispatch(&d, &caller, "central_get", &json!({})).await.map_err(err)?,
+        "groups": dispatch(&d, &caller, "groups_get", &json!({})).await.map_err(err)?,
         "paused": paused,
         "paused_by": if paused { d.store.get("paused_by").map_err(err)? } else { None },
         "agents": agents["agents"],
@@ -295,6 +297,12 @@ async fn history(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMa
     let addr = Some(q.addr.as_str()).filter(|a| !a.is_empty());
     let msgs = d.store.older(q.before, addr, PAGE).map_err(err)?;
     Ok(Json(json!({"messages": msgs, "more": msgs.len() == PAGE})))
+}
+
+/// Save the signed-in human's groups of chats: {groups: [{id, name, color, chats}], base}.
+async fn groups(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<Value>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "groups_set", &b).await.map_err(err)?))
 }
 
 #[derive(Deserialize)]

@@ -17,6 +17,7 @@ mod service;
 mod work;
 mod sign;
 mod studio;
+mod groups;
 mod stall;
 mod store;
 

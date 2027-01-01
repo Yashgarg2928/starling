@@ -205,6 +205,8 @@ pub enum Frame {
     Observe { env: Envelope },
     /// Each human's central AI (chosen only from the console or the CLI).
     Central { list: Vec<Central> },
+    /// Each human's own groups of chats.
+    Groups { list: Vec<crate::groups::Groups> },
     /// Share keys (sending from other apps' Share menus): hashes only, never the keys.
     ShareKeys { keys: Vec<ShareKey> },
     /// Renamed agents: an old address and the one it is now. Every laptop keeps them all.
