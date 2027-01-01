@@ -336,20 +336,38 @@ impl Daemon {
     /// Save a human's groups of chats (the whole list) and send them to the other laptops.
     /// `base` is the version the change was made on: an older one is refused, so a second
     /// window can't undo what the first just did.
-    pub async fn set_groups(&self, human: &str, list: Vec<crate::groups::Group>, base: i64) -> Result<crate::groups::Groups> {
+    pub async fn set_groups(self: &Arc<Self>, human: &str, list: Vec<crate::groups::Group>, under: Option<crate::groups::Under>, base: i64) -> Result<crate::groups::Groups> {
         if !self.is_human(human) {
             bail!("no human named {human:?}");
         }
-        let groups = crate::groups::clean(list)?;
-        let old = self.store.groups_of(human)?.updated_at;
+        let mut groups = crate::groups::clean(list)?;
+        let was = self.store.groups_of(human)?;
+        let old = was.updated_at;
+        // A page from before chats could sit under others doesn't send `under`: keep it.
+        let under = crate::groups::clean_under(&mut groups, under.unwrap_or(was.under))?;
         if base != old {
             bail!("your groups just changed in another window: try again");
         }
-        let g = crate::groups::Groups { human: human.to_string(), groups, updated_at: now_ms().max(old + 1) };
+        let g = crate::groups::Groups { human: human.to_string(), groups, under, updated_at: now_ms().max(old + 1) };
         self.store.merge_groups(&g)?;
         self.new_msg.notify_waiters();
-        self.broadcast(Frame::Groups { list: vec![g.clone()] }).await;
+        self.broadcast_soon(Frame::Groups { list: vec![g.clone()] });
         Ok(g)
+    }
+
+    /// An agent's change to someone's groups (the chat_groups_edit tool).
+    pub async fn edit_groups(self: &Arc<Self>, human: &str, me: &str, p: &serde_json::Value) -> Result<crate::groups::Groups> {
+        let known: Vec<String> = self.store.agents()?.into_iter().map(|a| format!("{}@{}", a.name, self.name)).chain(self.store.remote_agents()?.into_iter().map(|a| a.addr)).collect();
+        let mut g = self.store.groups_of(human)?;
+        let base = g.updated_at;
+        crate::groups::edit(&mut g, p, || format!("g{}", ulid::Ulid::generate().to_string().to_lowercase()), |a| {
+            let a = if a == "me" { me.to_string() } else { self.full_addr(a)? };
+            if !known.contains(&a) {
+                bail!("no agent {a}: list_agents shows them");
+            }
+            Ok(a)
+        })?;
+        self.set_groups(human, g.groups, Some(g.under), base).await
     }
 
     async fn push_groups(&self) {
@@ -587,7 +605,7 @@ impl Daemon {
         }
         // It stays in the groups people put it in.
         for mut g in self.store.all_groups()? {
-            if crate::groups::rename(&mut g.groups, &old_addr, &new_addr) {
+            if crate::groups::rename(&mut g, &old_addr, &new_addr) {
                 g.updated_at = now.max(g.updated_at + 1);
                 self.store.merge_groups(&g)?;
             }
@@ -664,8 +682,8 @@ impl Daemon {
     }
 
     /// Work queue tasks that just changed here.
-    pub async fn push_tasks(&self, items: Vec<crate::queue::Task>) {
-        self.broadcast(Frame::Queue { items }).await;
+    pub async fn push_tasks(self: &Arc<Self>, items: Vec<crate::queue::Task>) {
+        self.broadcast_soon(Frame::Queue { items });
     }
 
     /// A file of the studio map, from the laptop that feeds it: streamed as it's read, and
@@ -2002,6 +2020,13 @@ impl Daemon {
     }
 
     /// Best-effort send to every other non-revoked member, in parallel.
+    /// Send to the other laptops in the background, so a click doesn't wait for a sleeping one.
+    /// For records where the newest wins, whatever order they arrive in.
+    fn broadcast_soon(self: &Arc<Self>, frame: Frame) {
+        let d = self.clone();
+        tokio::spawn(async move { d.broadcast(frame).await });
+    }
+
     async fn broadcast(&self, frame: Frame) {
         let Ok(json) = serde_json::to_string(&frame) else { return };
         let me = self.id().to_string();
@@ -2232,8 +2257,9 @@ impl Daemon {
             Frame::Groups { list } => {
                 let mut changed = false;
                 for g in list.into_iter().filter(|g| valid_name(&g.human)).take(100) {
-                    let Ok(groups) = crate::groups::clean(g.groups) else { continue };
-                    changed |= self.store.merge_groups(&crate::groups::Groups { groups, ..g })?;
+                    let Ok(mut groups) = crate::groups::clean(g.groups) else { continue };
+                    let Ok(under) = crate::groups::clean_under(&mut groups, g.under) else { continue };
+                    changed |= self.store.merge_groups(&crate::groups::Groups { groups, under, ..g })?;
                 }
                 if changed {
                     self.new_msg.notify_waiters();

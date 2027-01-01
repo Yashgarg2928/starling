@@ -77,10 +77,43 @@ nav#tabs button.on,#rail .nav.on{color:var(--text)}
 .gnone{padding:2px 16px 10px;color:var(--faint);font-size:13px}
 .agent.ing{box-shadow:inset 3px 0 0 var(--gc)}
 .agent .nm .dv{color:var(--faint);font-weight:500;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp.cg.into,.agent.into{background:var(--s2)}
+.agent.into{outline:2px solid var(--blue);outline-offset:-2px;border-radius:10px}
+.grp.cg[draggable=true] .gfold{cursor:grab}
+.grp.moving{opacity:.45}
+#agList>.dropup{box-shadow:0 -2px 0 var(--blue)} #agList>.dropdn{box-shadow:0 2px 0 var(--blue)}
+/* chats under another chat */
+.agent.kid{padding-left:calc(16px + var(--d)*24px);min-height:56px;padding-top:9px;padding-bottom:9px}
+.agent .kfold{display:inline-flex;align-items:center;gap:3px;height:28px;margin:-4px 0;padding:0 8px;border-radius:8px;color:var(--dim);font-size:12px;font-weight:600;flex:0 0 auto}
+.agent .kfold:hover{background:var(--s2);color:var(--text)}
+.agent .kfold svg{transition:transform .15s}
+.agent .kfold[aria-expanded=true] svg{transform:rotate(90deg)}
+.agent .nm .nn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.th .org{width:40px;height:40px;display:grid;place-items:center;color:var(--dim);border-radius:10px;flex:0 0 auto}
+.th .org:hover{background:var(--s2);color:var(--text)}
+.th .org svg{width:18px;height:18px}
+/* choosing an agent, with search */
+.apk{display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
+.apk span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.apk svg{flex:0 0 auto;color:var(--faint);transform:rotate(90deg)}
+.qrow .qsel.apk{flex:0 1 auto}
+.afind{margin:10px 0 4px}
+.msearch .afind,.tile .afind{margin:0}
+#apick{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}
+#apick .panel{width:100%;max-width:440px;height:min(560px,80dvh);display:flex;flex-direction:column;background:var(--s1);border-radius:20px 20px 0 0;padding:14px 14px calc(10px + env(safe-area-inset-bottom))}
+#apick .afind{margin:0 0 8px;flex:0 0 auto}
+#apList{flex:1;min-height:0;overflow-y:auto}
+#apList button{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:6px 10px;border-radius:10px;text-align:left}
+#apList button.hi,#apList button:hover{background:var(--s2)}
+#apList .sub{margin-left:6px}
+@media(min-width:900px){#apick{align-items:center}#apick .panel{border-radius:16px;padding-bottom:10px}}
 .gcols{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 6px}
 .gcols label{width:40px;height:40px;display:grid;place-items:center;cursor:pointer;position:relative}
-.gcols input{position:absolute;opacity:0}
-.gcols i{width:26px;height:26px;border-radius:8px;background:var(--gc)}
+.gcols label input{position:absolute;opacity:0}
+.gcols .gany input{inset:0;width:100%;height:100%;cursor:pointer}
+.gcols .gany i{background:conic-gradient(#ff6b6b,#f0cf4f,#3ecf7a,#3fc9c0,#5aa7ff,#b08cff,#f58ac0,#ff6b6b)}
+.gcols #grHex{width:112px;height:40px;margin-left:4px}
+.gcols i{width:26px;height:26px;border-radius:8px;background:var(--gc);border:1px solid rgba(255,255,255,.16)}
 .gcols input:checked+i{box-shadow:0 0 0 2px var(--s1),0 0 0 4px var(--text)}
 .gcols input:focus-visible+i{outline:2px solid var(--blue);outline-offset:5px}
 .btn{height:40px;padding:0 14px;border-radius:10px;background:var(--s3);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px}
@@ -713,6 +746,7 @@ svg.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke
 </div>
 <div id="float" class="hidden" role="dialog" aria-label="Window"><div class="fbar" id="floatBar"><b id="floatName"></b><button data-act="float-close" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div><div id="floatBody"></div></div>
 <div id="viewer" class="hidden"><div class="stage" id="viewerStage"></div><div class="bar"><span class="n" id="viewerName"></span><a id="viewerDl" download>Download</a><button data-act="viewer-close">Close</button></div></div>
+<div id="apick" class="hidden"><div class="panel"></div></div>
 <div id="sheet" class="hidden"><div class="panel" id="sheetPanel"></div></div>
 <div id="toast" class="hidden"></div>
 <div id="dls" aria-live="polite"></div>
@@ -836,6 +870,7 @@ async function refresh(){
   if (r.full) M.clear();
   for (const m of r.messages){ M.set(m.id, m); }
   if (r.messages.length || r.full) dirty = true;
+  if (grpSaving && S) r.groups = S.groups; // a change on its way isn't undone by an older answer
   cursor = r.cursor; S = r;
   netState(null);
   $('login').classList.add('hidden'); $('conn').classList.add('hidden'); $('app').classList.remove('hidden');
@@ -1405,14 +1440,14 @@ UPDATE.needs = v => {
 };
 
 // ---------- Agents ----------
-MOUNT.agents = v => { v.innerHTML = `<div class="vh"><h1>Agents</h1><button class="act" data-act="grp-new">New group</button><button class="act" data-act="newtask">New task</button></div><div id="agList"></div>`; };
+MOUNT.agents = v => { v.innerHTML = `<div class="vh"><h1>Agents</h1><button class="act" data-act="grp-new">New group</button><button class="act" data-act="newtask">New task</button></div><div class="msearch">${findBox(`id="agQ" value="${esc(ui.agQ||'')}"`)}</div><div id="agList"></div>`; };
 function lastOf(addr){ const l=msgs(); for(let i=l.length-1;i>=0;i--){ if(l[i].from===addr) return l[i]; } return null; }
 function asksMe(addr){ return needs().some(m=>m.from===addr); }
-function agentRowHtml(a){
-  const [k, word] = stateOf(a), last = lastOf(a.address), un = unreadFrom(a.address).length;
+function agentRowHtml(a, kids=0, open=true, hid=[]){
+  const [k, word] = stateOf(a), last = lastOf(a.address), un = [a, ...hid].reduce((n, x)=>n+unreadFrom(x.address).length, 0);
   const line = a.activity || (last && (mdPlain(last.body||'') || (last.attachments||[]).map(x=>x.name).join(', '))) || a.description || word;
-  return `<span class="dot ${k}"></span><div class="mid"><div class="nm">${esc(local(a.address))}${(S.devices||[]).length>1?`<span class="dv">${esc(a.device)}</span>`:''}</div><div class="ln">${esc(line)}</div></div>
-    <div class="rt">${last?ago(last.created_at):''}<span style="display:flex;gap:6px;align-items:center">${asksMe(a.address)?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</span></div>`;
+  return `<span class="dot ${k}"></span><div class="mid"><div class="nm"><span class="nn">${esc(local(a.address))}</span>${(S.devices||[]).length>1?`<span class="dv">${esc(a.device)}</span>`:''}${kids?`<button class="kfold" data-act="kid-fold" data-a="${esc(a.address)}" aria-expanded="${open}" aria-label="${open?'Hide':'Show'} the chats under ${esc(local(a.address))}" title="${open?'Hide':'Show'} the chats under it">${kids}${IC.chev}</button>`:''}</div><div class="ln">${esc(line)}</div></div>
+    <div class="rt">${last?ago(last.created_at):''}<span style="display:flex;gap:6px;align-items:center">${[a, ...hid].some(x=>asksMe(x.address))?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</span></div>`;
 }
 // The person's own groups (groups.rs): a name, a colour and its chats, the same on all their
 // devices. Which ones are folded is kept per device.
@@ -1420,66 +1455,221 @@ const GCOLS = ['blue','teal','green','yellow','orange','red','pink','purple'];
 const MORE = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
 const grpShut = new Set((localStorage.getItem('starling_grpshut')||'').split(',').filter(Boolean));
 const chatGroups = () => S?.groups?.groups || [];
-const gcol = g => 'gc-'+(GCOLS.includes(g.color) ? g.color : 'blue');
+// A group's colour is one of these, or the person's own as #rrggbb (then it is set as --gc on the element).
+const ownCol = c => /^#[0-9a-f]{6}$/.test(c||'') ? c : '';
+const gcol = g => ownCol(g.color) ? 'gc-own' : 'gc-'+(GCOLS.includes(g.color) ? g.color : 'blue');
+// What was typed as a colour code: #rrggbb, #rgb, with or without the #. '' if it isn't one.
+const readCol = t => { t = t.trim().toLowerCase().replace(/^#/, ''); if (/^[0-9a-f]{3}$/.test(t)) t = t.replace(/./g, '$&$&'); return ownCol('#'+t); };
+const colSwatch = (c, on, id='') => `<label class="${ownCol(c)?'gc-own':'gc-'+c}"${ownCol(c)?` style="--gc:${c}"`:''} title="${c}"${id?` id="${id}"`:''}><input type="radio" name="grCol" value="${c}" aria-label="${c}"${on?' checked':''}><i></i></label>`;
+const colCode = () => { const r = document.querySelector('#sheet input[name=grCol]:checked'); return r ? getComputedStyle(r.parentNode).getPropertyValue('--gc').trim() : ''; };
+// A colour from the picker or typed as a code: choose its square, or add one for it.
+function pickOwn(c){
+  let r = [...document.querySelectorAll('#sheet input[name=grCol]')].find(r=>r.value===c);
+  if (!r){ $('grOwn')?.remove(); document.querySelector('#sheet .gany').insertAdjacentHTML('beforebegin', colSwatch(c, false, 'grOwn')); r = $('grOwn').querySelector('input'); }
+  r.checked = true;
+}
+function colInput(e){
+  const t = e.target;
+  if (t.id === 'grAny'){ pickOwn(t.value); $('grHex').value = t.value; }
+  else if (t.id === 'grHex'){ const c = readCol(t.value); if (c){ pickOwn(c); $('grAny').value = c; } }
+  else if (t.name === 'grCol'){ const c = colCode(); $('grHex').value = c; $('grAny').value = c; }
+}
 function grpFold(id){ grpShut.has(id) ? grpShut.delete(id) : grpShut.add(id); localStorage.setItem('starling_grpshut', [...grpShut].join(',')); render(); }
-// Every change saves the whole list, made from the newest one this page has.
-async function saveGroups(list){ S.groups = await api(BASE+'/api/groups', {groups:list, base:S.groups?.updated_at||0}); render(); }
-async function moveChat(addr, gid){
-  const was = chatGroups().find(g=>g.chats.includes(addr))?.id || ''; if (was === gid) return;
-  try{ await saveGroups(chatGroups().map(g=>({...g, chats: g.chats.filter(c=>c!==addr).concat(g.id===gid ? [addr] : [])}))); }catch(e){ toast(e.message); }
+// Which chat sits under which (child -> parent). Folded parents are kept per device.
+const chatUnder = () => S?.groups?.under || {};
+const kidShut = new Set((localStorage.getItem('starling_kidshut')||'').split(',').filter(Boolean));
+function kidFold(a, open){ (open ?? kidShut.has(a)) ? kidShut.delete(a) : kidShut.add(a); localStorage.setItem('starling_kidshut', [...kidShut].join(',')); render(); }
+function above(a){ const U = chatUnder(), l = []; while (U[a] && l.length<9) l.push(a = U[a]); return l; }
+const groupOf = a => { const t = above(a).pop() || a; return chatGroups().find(g=>g.chats.includes(t)); };
+// Every change saves the whole list, made from the newest one this page has. It shows at once;
+// saving goes on behind it, one at a time, and a failed one puts the saved list back.
+let grpSaving = 0, grpLine = Promise.resolve(), grpBase = null;
+function saveGroups(groups, under=chatUnder()){
+  if (!grpSaving++) grpBase = S.groups || {groups:[], under:{}, updated_at:0};
+  S.groups = {...S.groups, groups, under}; render();
+  grpLine = grpLine.then(async ()=>{
+    try{
+      if (!grpBase) return; // one before it failed: this one was made on top of that
+      grpBase = await api(BASE+'/api/groups', {groups, under, base:grpBase.updated_at||0});
+      if (grpSaving===1){ S.groups = grpBase; render(); }
+    }catch(e){ grpBase = null; toast('Not saved: '+e.message); }
+    finally{ if (!--grpSaving && !grpBase){ cursor = 0; refresh(); } }
+  });
+}
+// Put a chat in a group ('' for none) or under another chat.
+function placeChat(addr, parent, gid){
+  const under = {...chatUnder()}, was = groupOf(addr)?.id || '';
+  if (parent ? under[addr]===parent : !under[addr] && was===gid) return;
+  if (parent && (parent===addr || above(parent).includes(addr))) return toast('A chat can\'t go under itself');
+  if (parent) under[addr] = parent; else delete under[addr];
+  if (parent) kidShut.delete(parent);
+  saveGroups(chatGroups().map(g=>({...g, chats: g.chats.filter(c=>c!==addr).concat(!parent && g.id===gid ? [addr] : [])})), under);
+  if (parent) toast(`${local(addr)} is now under ${local(parent)}`);
+}
+function placeSheet(addr){
+  const g = groupOf(addr), p = chatUnder()[addr] || '', all = chatGroups();
+  sheet(`<h2>${esc(local(addr))}</h2><div class="sub" style="margin:10px 0 6px">Under another chat</div>
+    ${agentBtn({id:'plUnder', val:p, none:'None, on its own', skip:[addr, ...agents().map(a=>a.address).filter(a=>above(a).includes(addr))]})}
+    <div id="plGrp"${p?' class="hidden"':''}><div class="sub" style="margin:14px 0 6px">Group</div>
+    <select class="field" id="plGroup" aria-label="Group"><option value="">No group</option>${all.map(x=>`<option value="${esc(x.id)}"${x===g?' selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="place-save" data-a="${esc(addr)}">Save</button></div>`);
+  $('plUnder').addEventListener('change', e=>$('plGrp').classList.toggle('hidden', !!e.target.value));
 }
 function groupSheet(id){
   const all = chatGroups(), g = all.find(x=>x.id===id), at = all.indexOf(g);
   const col = g ? g.color : GCOLS.find(c=>!all.some(x=>x.color===c)) || 'blue';
-  const list = agents().slice().sort(byName);
+  const cols = [...new Set([...GCOLS, ...all.map(x=>ownCol(x.color)).filter(Boolean)])];
+  const list = agents().slice().sort(byName).filter(a=>!agentByAddr(chatUnder()[a.address]));
   sheet(`<h2>${g?'Edit group':'New group'}</h2><input class="field" id="grName" maxlength="40" placeholder="Name, e.g. Video team" autocomplete="off" value="${esc(g?.name||'')}">
-    <div class="gcols" role="radiogroup" aria-label="Color">${GCOLS.map(c=>`<label class="gc-${c}" title="${c}"><input type="radio" name="grCol" value="${c}" aria-label="${c}"${c===col?' checked':''}><i></i></label>`).join('')}</div>
-    <div class="sub" style="margin-top:8px">Chats in this group</div>
-    ${list.map(a=>{ const o = all.find(x=>x.chats.includes(a.address)); return `<label class="pick"><input type="checkbox" value="${esc(a.address)}"${g&&o===g?' checked':''}><span>${esc(local(a.address))} <span class="sub">${esc(a.device)}${o&&o!==g?` &middot; now in ${esc(o.name)}`:''}</span></span></label>`; }).join('')}
+    <div class="gcols" role="radiogroup" aria-label="Color">${cols.map(c=>colSwatch(c, c===col)).join('')}<label class="gany" title="Any color"><input type="color" id="grAny" aria-label="Choose any color"><i></i></label><input class="field" id="grHex" maxlength="7" placeholder="#5aa7ff" aria-label="Color code" autocomplete="off" spellcheck="false"></div>
+    <div class="sub" style="margin-top:8px">Chats in this group${list.length<agents().length?'. Chats under another one go with it.':''}</div>
+    ${findBox()}${list.map(a=>{ const o = all.find(x=>x.chats.includes(a.address)); return `<label class="pick"><input type="checkbox" value="${esc(a.address)}"${g&&o===g?' checked':''}><span>${esc(local(a.address))} <span class="sub">${esc(a.device)}${o&&o!==g?` &middot; now in ${esc(o.name)}`:''}</span></span></label>`; }).join('')}
     ${g?`<div style="display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:10px">${at>0?`<button class="link" data-act="grp-up" data-id="${esc(id)}">Move up</button>`:''}${at<all.length-1?`<button class="link" data-act="grp-down" data-id="${esc(id)}">Move down</button>`:''}<button class="link" data-act="grp-del" data-id="${esc(id)}">Delete group</button></div>`:''}
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="grp-save" data-id="${esc(id||'')}">Save</button></div>`);
+  $('grHex').value = $('grAny').value = colCode();
   if (!g && wide()) $('grName').focus();
 }
-async function saveGroup(id){
+function saveGroup(id){
   const name = $('grName').value.trim(); if (!name) return toast('Give the group a name');
+  if (!readCol($('grHex').value)) return toast('That color code is not right. Use one like #5aa7ff');
   const color = document.querySelector('#sheet input[name=grCol]:checked')?.value || 'blue';
   const boxes = [...document.querySelectorAll('#sheet .pick input')], on = boxes.filter(b=>b.checked).map(b=>b.value), off = new Set(boxes.filter(b=>!b.checked).map(b=>b.value));
   const list = chatGroups().map(g=>({...g, chats: g.chats.filter(c=>!on.includes(c))})), old = list.find(g=>g.id===id);
   // Chats of this group that aren't in the list right now stay in it.
   const chats = (old?.chats||[]).filter(c=>!off.has(c)).concat(on);
   if (old) Object.assign(old, {name, color, chats}); else list.push({id: id || 'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), name, color, chats});
-  await saveGroups(list); closeSheet();
+  closeSheet(); saveGroups(list);
 }
-async function shiftGroup(id, by){
+function shiftGroup(id, by){
   const l = chatGroups().slice(), i = l.findIndex(g=>g.id===id), j = i+by; if (i<0 || j<0 || j>=l.length) return;
-  [l[i], l[j]] = [l[j], l[i]]; await saveGroups(l); closeSheet();
+  [l[i], l[j]] = [l[j], l[i]]; closeSheet(); saveGroups(l);
 }
 const byName = (a, b) => local(a.address).localeCompare(local(b.address)) || a.address.localeCompare(b.address);
+// Every word typed is somewhere in the agent's name, laptop, description or group.
+const agentText = a => [a.address, local(a.address), a.device, a.description, groupOf(a.address)?.name].filter(Boolean).join(' ').toLowerCase();
+const hits = (text, q) => q.toLowerCase().split(/\s+/).every(w=>text.includes(w));
+const findBox = (attrs='') => `<input class="field afind" type="search" placeholder="Search agents" aria-label="Search agents" autocomplete="off" spellcheck="false" enterkeyhint="search" ${attrs}>`;
 UPDATE.agents = v => {
-  const box = $('agList'), items = [], left = new Map(agents().slice().sort(byName).map(a=>[a.address, a]));
-  const row = (a, g) => items.push({k:a.address, g:g?.id||'', _cls:'agent'+((wide()&&ui.panes.includes(a.address))?' on':'')+(unreadFrom(a.address).length?' unread':'')+(g?' ing '+gcol(g):''), h:agentRowHtml(a)});
-  const groups = chatGroups();
+  const box = $('agList'), items = [], q = (ui.agQ||'').trim(), all = agents().slice().sort(byName), U = chatUnder();
+  let show = null; // while searching: the matches, and the chats above them
+  if (q){ show = new Set(); for (const a of all) if (hits(agentText(a), q)){ show.add(a.address); above(a.address).forEach(x=>show.add(x)); } }
+  const live = new Map(all.filter(a=>!show || show.has(a.address)).map(a=>[a.address, a])), kids = new Map(), tops = [];
+  for (const a of live.values()){ const p = U[a.address]; if (live.has(p)) kids.set(p, [...(kids.get(p)||[]), a]); else tops.push(a); }
+  const under = a => (kids.get(a.address)||[]).flatMap(k=>[k, ...under(k)]);
+  const row = (a, g, d=0) => {
+    const k = kids.get(a.address)||[], open = !!q || !kidShut.has(a.address);
+    items.push({k:a.address, g:g?.id||'', gc:ownCol(g?.color), d, _cls:'agent'+((wide()&&ui.panes.includes(a.address))?' on':'')+(unreadFrom(a.address).length?' unread':'')+(d?' kid':'')+(g?' ing '+gcol(g):''), h:agentRowHtml(a, k.length, open, open?[]:under(a))});
+    if (open) for (const x of k) row(x, g, d+1);
+  };
+  const groups = chatGroups(), rest = new Set(tops);
   for (const g of groups){
-    const l = [...left.values()].filter(a=>g.chats.includes(a.address)), open = !grpShut.has(g.id);
-    for (const a of l) left.delete(a.address);
-    const un = open ? 0 : l.reduce((n, a)=>n+unreadFrom(a.address).length, 0), ask = !open && l.some(a=>asksMe(a.address));
-    items.push({k:'g:'+g.id, g:g.id, _cls:'grp cg '+gcol(g)+(open?' open':''), h:`<button class="gfold" data-act="grp-fold" data-id="${esc(g.id)}" aria-expanded="${open}"><i></i><span class="gn">${esc(g.name)}</span><span class="gz">${l.length}</span>${IC.chev}${ask?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</button><button class="gedit" data-act="grp-edit" data-id="${esc(g.id)}" aria-label="Edit ${esc(g.name)}" title="Edit group">${MORE}</button>`});
+    const l = tops.filter(a=>groupOf(a.address)===g), every = l.flatMap(a=>[a, ...under(a)]), open = !!q || !grpShut.has(g.id);
+    for (const a of l) rest.delete(a);
+    if (q && !l.length) continue;
+    const un = open ? 0 : every.reduce((n, a)=>n+unreadFrom(a.address).length, 0), ask = !open && every.some(a=>asksMe(a.address));
+    items.push({k:'g:'+g.id, g:g.id, gc:ownCol(g.color), _cls:'grp cg '+gcol(g)+(open?' open':''), h:`<button class="gfold" data-act="grp-fold" data-id="${esc(g.id)}" aria-expanded="${open}"><i></i><span class="gn">${esc(g.name)}</span><span class="gz">${every.length}</span>${IC.chev}${ask?'<span class="ask" title="Needs you"></span>':''}${un?`<span class="count unread" title="Not seen yet">${un}</span>`:''}</button><button class="gedit" data-act="grp-edit" data-id="${esc(g.id)}" aria-label="Edit ${esc(g.name)}" title="Edit group">${MORE}</button>`});
     if (open && !l.length) items.push({k:'n:'+g.id, g:g.id, _cls:'gnone', h:wide()?'Drag chats here':'No chats yet'});
     if (open) for (const a of l) row(a, g);
   }
-  if (groups.length && left.size) items.push({k:'g:', g:'', _cls:'grp', h:'Not in a group'});
-  for (const a of left.values()) row(a, null);
-  if (!agents().length) items.push({k:'empty', g:'', _cls:'empty', h:'No agents yet. In any Claude Code chat, say <code>Join Starling as api</code>.'});
-  sync(box, items, i=>i.k, i=>i.h, el=>{ if (el.dataset.k.includes('@')) el.draggable = true; });
-  items.forEach((it, i)=>{ box.children[i].dataset.g = it.g; });
+  // Also where a chat is dropped to take it out of a group or from under another.
+  if (rest.size && (groups.length || kids.size)) items.push({k:'g:', g:'', _cls:'grp', h:groups.length?'Not in a group':'Chats'});
+  for (const a of rest) row(a, null);
+  if (!all.length) items.push({k:'empty', g:'', _cls:'empty', h:'No agents yet. In any Claude Code chat, say <code>Join Starling as api</code>.'});
+  else if (q && !live.size) items.push({k:'none', g:'', _cls:'empty', h:'No agent found'});
+  sync(box, items, i=>i.k, i=>i.h, el=>{ if (el.dataset.k.includes('@') || /^g:./.test(el.dataset.k)) el.draggable = true; });
+  items.forEach((it, i)=>{ const el = box.children[i]; el.dataset.g = it.g; for (const [n, x] of [['--gc', it.gc], ['--d', it.d]]) if (x) el.style.setProperty(n, x); else el.style.removeProperty(n); });
 };
-// Drag a chat from the list onto a group (or onto "Not in a group") to move it there.
+// Drag a chat from the list onto another chat to put it under that one, or onto a group (or
+// "Not in a group") to move it there.
 let dragChat = '';
-const grpOver = e => dragChat && chatGroups().length ? e.target.closest?.('#agList > [data-g]') : null;
-const grpMark = g => document.querySelectorAll('#agList > .grp').forEach(x=>x.classList.toggle('into', x.dataset.g === g));
-document.addEventListener('dragover', e=>{ const t = grpOver(e); if (t){ e.preventDefault(); grpMark(t.dataset.g); } else if (dragChat) grpMark(null); });
-document.addEventListener('drop', e=>{ const t = grpOver(e); if (!t) return; e.preventDefault(); moveChat(dragChat, t.dataset.g); });
+const grpOver = e => { const t = dragChat ? e.target.closest?.('#agList > [data-g]') : null, k = t?.dataset.k; return t && k!==dragChat && !(k.includes('@') && above(k).includes(dragChat)) ? t : null; };
+const grpMark = t => document.querySelectorAll('#agList > [data-g]').forEach(x=>x.classList.toggle('into', x === t));
+document.addEventListener('dragover', e=>{ const t = grpOver(e); if (t) e.preventDefault(); if (dragChat) grpMark(t && t.dataset.k.startsWith('n:') ? t.previousSibling : t); });
+document.addEventListener('drop', e=>{ const t = grpOver(e); if (!t) return; e.preventDefault(); const k = t.dataset.k; k.includes('@') ? placeChat(dragChat, k) : placeChat(dragChat, '', t.dataset.g); });
 document.addEventListener('dragend', ()=>{ dragChat = ''; grpMark(null); });
+
+// Drag a group by its name to put it in another place: it takes the place of the group it is
+// dropped on. (On a phone: Move up and Move down in Edit group.)
+let dragGrp = '';
+const grpTo = e => { const t = dragGrp ? e.target.closest?.('#agList > [data-g]') : null, l = chatGroups(); return t ? (t.dataset.g ? l.findIndex(g=>g.id===t.dataset.g) : l.length-1) : -1; };
+function grpLineAt(to){
+  document.querySelectorAll('#agList > .dropup, #agList > .dropdn').forEach(x=>x.classList.remove('dropup', 'dropdn'));
+  const l = chatGroups(), from = l.findIndex(g=>g.id===dragGrp); if (to<0 || from<0 || to===from) return;
+  const rows = [...document.querySelectorAll('#agList > [data-g]')].filter(x=>x.dataset.g===l[to].id);
+  if (to<from) rows[0]?.classList.add('dropup'); else rows.at(-1)?.classList.add('dropdn');
+}
+document.addEventListener('dragstart', e=>{ const t = e.target.closest?.('#agList > .grp.cg'); if (!t) return; dragGrp = t.dataset.g; t.classList.add('moving'); e.dataTransfer.setData('application/x-starling-group', dragGrp); e.dataTransfer.effectAllowed = 'move'; });
+document.addEventListener('dragover', e=>{ if (!dragGrp) return; const to = grpTo(e); if (to>=0) e.preventDefault(); grpLineAt(to); });
+document.addEventListener('drop', e=>{
+  const to = grpTo(e), l = chatGroups().slice(), from = l.findIndex(g=>g.id===dragGrp); if (to<0 || from<0) return;
+  e.preventDefault(); if (to===from) return;
+  l.splice(to, 0, l.splice(from, 1)[0]); saveGroups(l);
+});
+document.addEventListener('dragend', ()=>{ if (!dragGrp) return; grpLineAt(-1); dragGrp = ''; document.querySelectorAll('#agList > .moving').forEach(x=>x.classList.remove('moving')); });
+
+// ---------- Choosing an agent ----------
+// A button that holds the chosen agent as its value, like a <select>, and opens a list with a
+// search box. Choosing one fires `change` on the button.
+function agentLabel(a, none){ const c = S?.central?.agent; return a ? `${local(a)} (${devOf(a)})${a===c?' - central AI':''}` : none; }
+function agentBtn({id='', val='', none='', cls='field', attrs='', skip=[]}){
+  return `<button type="button" class="${cls} apk"${id?` id="${id}"`:''} value="${esc(val)}" data-act="apick" data-none="${esc(none)}" data-skip="${esc(skip.join(' '))}" aria-haspopup="listbox" ${attrs}><span>${esc(agentLabel(val, none||'Choose an agent'))}</span>${IC.chev}</button>`;
+}
+let AP = null;
+function openPick(btn){
+  // A card in the queue can be drawn again while the list is open, so find its button by id later.
+  AP = {btn, qid: btn.dataset.qu ? btn.dataset.id : '', none: btn.dataset.none, skip: new Set(btn.dataset.skip.split(' ')), val: btn.value, at: -1};
+  $('apick').firstElementChild.innerHTML = findBox('id="apQ"')+'<div id="apList" role="listbox"></div>';
+  $('apick').classList.remove('hidden'); drawPick(); $('apQ').focus();
+}
+function drawPick(){
+  const q = $('apQ').value.trim(), c = S?.central?.agent;
+  const l = agents().filter(a=>!AP.skip.has(a.address) && hits(agentText(a), q)).sort((a, b)=>(b.address===c)-(a.address===c) || byName(a, b));
+  const rows = l.map(a=>({v:a.address, h:`<span class="dot ${stateOf(a)[0]}"></span><span>${esc(local(a.address))}<span class="sub">${esc(a.device)}${a.address===c?' &middot; central AI':''}</span></span>`}));
+  if (AP.none && !q) rows.unshift({v:'', h:`<span>${esc(AP.none)}</span>`});
+  if (AP.at<0) AP.at = rows.findIndex(r=>r.v===AP.val); // opens on the one chosen now
+  AP.at = Math.max(0, Math.min(AP.at, rows.length-1));
+  $('apList').innerHTML = rows.map((r, i)=>`<button role="option" data-act="apick-go" data-v="${esc(r.v)}" aria-selected="${r.v===AP.val}"${i===AP.at?' class="hi"':''}>${r.h}</button>`).join('') || '<div class="empty">No agent found</div>';
+  $('apList').querySelector('.hi')?.scrollIntoView({block:'nearest'});
+}
+function closePick(){ if (!AP) return; AP = null; $('apick').classList.add('hidden'); $('apick').firstElementChild.innerHTML = ''; }
+function pickAgent(v){
+  const {btn, qid, none} = AP, b = qid ? [...document.querySelectorAll('[data-qu=assignee]')].find(x=>x.dataset.id===qid) : btn;
+  closePick(); if (!b?.isConnected || b.value===v) return;
+  b.value = v; b.firstElementChild.textContent = agentLabel(v, none); b.focus();
+  b.dispatchEvent(new Event('change', {bubbles:true}));
+}
+window.addEventListener('keydown', e=>{
+  if (!AP) return;
+  const n = $('apList').querySelectorAll('button').length;
+  if (e.key==='Escape') closePick();
+  else if (e.key==='ArrowDown' || e.key==='ArrowUp'){ AP.at = Math.max(0, Math.min(n-1, AP.at + (e.key==='ArrowDown'?1:-1))); drawPick(); }
+  else if (e.key==='Enter') $('apList').querySelector('.hi')?.click();
+  else return;
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+// Typing in any "Search agents" box.
+document.addEventListener('input', e=>{
+  const t = e.target; if (!t.matches?.('.afind')) return;
+  const q = t.value.trim();
+  if (t.id==='apQ'){ AP.at = 0; drawPick(); }
+  else if (t.id==='agQ'){ ui.agQ = t.value; render(); }
+  else if (t.id==='ceQ'){ ui.ceQ = t.value; render(); }
+  else if (t.closest('.tile')) pickTile(t.closest('.tile'));
+  else if (t.closest('#sheet')){ // a list of boxes to tick: what is ticked stays ticked
+    let n = 0; for (const l of document.querySelectorAll('#sheet label.pick')){ const a = agentByAddr(l.querySelector('input').value), on = hits(a ? agentText(a) : l.textContent.toLowerCase(), q); l.classList.toggle('hidden', !on); n += on; }
+    t.nextElementSibling?.classList.contains('nofind') || t.insertAdjacentHTML('afterend', '<div class="sub nofind" style="padding:12px 0">No agent found</div>');
+    t.nextElementSibling.classList.toggle('hidden', n>0);
+  }
+});
+document.addEventListener('keydown', e=>{
+  const t = e.target; if (!t.matches?.('.afind') || t.id==='apQ') return;
+  if (e.key==='Escape' && t.value){ e.preventDefault(); e.stopPropagation(); t.value = ''; t.dispatchEvent(new Event('input', {bubbles:true})); }
+  else if (e.key==='Enter'){ // one left: that one
+    e.preventDefault(); e.stopPropagation();
+    const l = t.closest('#sheet') ? [...document.querySelectorAll('#sheet label.pick:not(.hidden)')] : [...t.closest('.tile,#view,#ceBody').querySelectorAll('.agent')].filter(x=>t.id!=='agQ' || hits(agentText(agentByAddr(x.dataset.k)||{address:''}), t.value.trim()));
+    if (t.value.trim() && l.length===1) (l[0].querySelector('[data-act=ce-pick]')||l[0]).click();
+  }
+}, true);
 
 // ---------- Thread ----------
 // One conversation. Several can be on screen at once (panes), so everything inside is found
@@ -1492,6 +1682,7 @@ function mountThread(v, addr){
   v.innerHTML = `<div class="thread" data-addr="${esc(addr)}"><div class="th" draggable="true"><button class="back" data-act="back" aria-label="Back">${IC.back}</button>
       <div style="min-width:0"><div class="nm">${esc(local(addr))}</div><div class="st thSt"></div></div>
       <div class="seg"><button data-act="tab" data-t="chat" class="on">Chat</button><button data-act="tab" data-t="work">Work</button></div>
+      <button class="org" data-act="place" data-a="${esc(addr)}" aria-label="Group and parent chat" title="Group and parent chat">${MORE}</button>
       <div class="tacts"><button data-act="pane-add" aria-label="Add a pane" title="Add a pane next to this one">${IC2.plus}</button><button data-act="pane-close" aria-label="Close" title="Close this pane">${IC2.x}</button></div></div>
     <div class="msgs thMsgs"></div>
     <div class="work thWork hidden"></div>
@@ -1753,11 +1944,10 @@ async function mdSave(btn){
 }
 function mdSendSheet(i){
   const c = MD.full[MD.sel], r = c?.resources?.[i]; if (!r) return;
-  const list = agents(), central = S?.central?.agent;
-  const ordered = central ? [...list.filter(a=>a.address===central), ...list.filter(a=>a.address!==central)] : list;
+  const first = (agentByAddr(S?.central?.agent) || agents()[0])?.address || '';
   ui.mdSend = {id: c.id, i};
   sheet(`<h2>Send to an agent</h2><p class="p">${esc(r.title||r.kind)}, from "${esc(mdTitle(c))}".</p>
-    <select class="field" id="mdTo">${ordered.map(a=>`<option value="${esc(a.address)}">${esc(local(a.address))} (${esc(a.device)})${a.address===central?' - central AI':''}</option>`).join('')}</select>
+    ${agentBtn({id:'mdTo', val:first})}
     <textarea class="sheetta" id="mdMsg" placeholder="What should it do with it? (optional)"></textarea>
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="md-send-go">Send</button></div>`);
 }
@@ -1834,7 +2024,7 @@ function studioSheet(id){
   const keeper = main && x.keeper ? `<div class="sub" style="margin-bottom:6px">${esc(local(x.keeper))} keeps this studio, from a file on ${esc(x.device)}, and can always change it. ${x.editors?'Only the agents ticked here can ask it for changes.':'Right now any agent can ask it for changes. Once you save a choice here, only the ticked agents can.'}</div>` : '';
   sheet(`<h2>${x?'Studio settings':'New studio'}</h2><input class="field" id="sdName" maxlength="60" placeholder="Name" autocomplete="off" value="${esc(x?.name||'')}">
     <div class="sub" style="margin:14px 0 4px;color:var(--text);font-weight:600">Agents who can change it</div>${keeper}
-    <div id="sdWho">${rows.map(([a, n, d])=>`<label class="pick"><input type="checkbox" value="${esc(a)}"${on.includes(a)?' checked':''}><span>${esc(n)} <span class="sub">${esc(d)}</span></span></label>`).join('') || '<div class="sub">No agents yet.</div>'}</div>
+    ${findBox()}<div id="sdWho">${rows.map(([a, n, d])=>`<label class="pick"><input type="checkbox" value="${esc(a)}"${on.includes(a)?' checked':''}><span>${esc(n)} <span class="sub">${esc(d)}</span></span></label>`).join('') || '<div class="sub">No agents yet.</div>'}</div>
     <div style="display:flex;align-items:center;gap:10px;margin-top:14px">${x&&!main?`<button class="link" data-act="sd-del" data-id="${esc(id)}">Delete studio</button>`:''}<button class="link" style="margin-left:auto" data-act="close">Cancel</button><button class="btn pri" data-act="sd-save" data-id="${esc(id||'')}">${x?'Save':'Create'}</button></div>`);
   if (!x && wide()) $('sdName').focus();
 }
@@ -2328,15 +2518,10 @@ function quRender(){
   const e = $('quEmpty'); e.classList.toggle('hidden', items.length>0);
   e.textContent = 'No work in the queue. Tap Add work, or ask an agent to put its next jobs here.';
 }
-function quAgents(sel, none){
-  const l = agents().slice().sort((a,b)=>a.address.localeCompare(b.address));
-  const extra = sel && !l.some(a=>a.address===sel) ? `<option value="${esc(sel)}" selected>${esc(local(sel))}</option>` : '';
-  return `<option value="">${none}</option>${extra}${l.map(a=>`<option value="${esc(a.address)}"${a.address===sel?' selected':''}>${esc(local(a.address))} (${esc(a.device)})</option>`).join('')}`;
-}
 function quCard(t){
   const id = esc(t.id), fin = t.status==='done'||t.status==='cancelled', open = QU.open.has(t.id);
   const pri = `<select class="qsel p-${t.priority}" data-qu="priority" data-id="${id}" aria-label="Priority">${QP.map(p=>`<option value="${p}"${p===t.priority?' selected':''}>${title(p)}</option>`).join('')}</select>`;
-  const who = `<select class="qsel" data-qu="assignee" data-id="${id}" aria-label="Agent">${quAgents(t.assignee, 'Choose agent')}</select>`;
+  const who = `${agentBtn({val:t.assignee||'', none:'Choose agent', cls:'qsel', attrs:`data-qu="assignee" data-id="${id}"`})}`;
   const act = t.status==='queued' ? `<button class="abtn pri" data-act="qu-start" data-id="${id}">Start</button>`
     : t.status==='blocked' ? `<button class="abtn pri" data-act="qu-start" data-id="${id}">Start again</button>` : '';
   const when = fin ? ago(t.finished_at||t.updated_at) : t.started_at && t.status!=='queued' ? ago(t.started_at) : ago(t.created_at);
@@ -2354,7 +2539,7 @@ function quSheet(t){
   sheet(`<h2>${t?'Edit':'Add work'}</h2><input class="field" id="quTitle" placeholder="What needs doing" autocomplete="off" maxlength="200" value="${esc(t?.title||'')}">
     <textarea class="sheetta" id="quDet" placeholder="Details (optional): files, links, what done looks like">${esc(t?.details||'')}</textarea>
     ${t?'':`<div class="qrow"><select class="field" id="quPri" aria-label="Priority">${QP.map(p=>`<option value="${p}"${p==='normal'?' selected':''}>${title(p)} priority</option>`).join('')}</select>
-    <select class="field" id="quTo" aria-label="Agent">${quAgents(QU.who!=='none'?QU.who:'', 'Choose agent later')}</select></div>`}
+    ${agentBtn({id:'quTo', val:QU.who!=='none'?QU.who:'', none:'Choose agent later'})}</div>`}
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button>
     ${t?'':'<button class="btn" data-act="qu-save" data-start="1">Add and start</button>'}<button class="btn pri" data-act="qu-save" data-id="${esc(t?.id||'')}">${t?'Save':'Add'}</button></div>`);
   setTimeout(()=>$('quTitle')?.focus(), 50);
@@ -2441,11 +2626,10 @@ async function shareComposeSheet(id){
   if (!it){ toast('Nothing to share'); return go('agents'); }
   ui.shared = {id, ...it};
   const m = it.meta, text = [m.title, m.text, m.url].filter(Boolean).filter((t,i,a)=>a.indexOf(t)===i);
-  const list = agents(), central = S?.central?.agent;
-  const ordered = central ? [...list.filter(a=>a.address===central), ...list.filter(a=>a.address!==central)] : list;
+  const first = (agentByAddr(S?.central?.agent) || agents()[0])?.address || '';
   sheet(`<h2>Share to Starling</h2>
     ${text.map(t=>`<div class="shitem">${esc(t)}</div>`).join('')}${it.files.map(f=>`<div class="shitem">${esc(f.name)}</div>`).join('')}
-    <select class="field" id="shTo" style="margin-top:8px">${ordered.map(a=>`<option value="${esc(a.address)}">${esc(local(a.address))} (${esc(a.device)})${a.address===central?' - central AI':''}</option>`).join('')}</select>
+    ${agentBtn({id:'shTo', val:first, attrs:'style="margin-top:8px"'})}
     <textarea class="sheetta" id="shNote" placeholder="Add a note (optional)"></textarea>
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="sh-send">Send</button></div>`);
 }
@@ -2667,7 +2851,9 @@ UPDATE.central = v => {
     const items = [{k:'note', _cls:'note', h: addr
       ? `Now: <b>${esc(addr)}</b>. Choose another agent, or <button class="link" data-act="ce-pick" data-a="">turn Central off</button>. <button class="link" data-act="ce-cancel">Cancel</button>`
       : 'Choose the agent that will be your central AI. It can talk to every agent on the mesh and gather their updates for you. How it works is up to you: tell it in its chat. Only you can change this choice.'}];
-    for (const a of agents()) items.push({k:a.address, _cls:'agent', h:`<span class="dot ${stateOf(a)[0]}"></span><div class="mid" data-act="ce-pick" data-a="${esc(a.address)}"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(a.device)}${a.description?' &middot; '+esc(a.description):''}</div></div>`});
+    items.push({k:'find', _cls:'msearch', h:findBox('id="ceQ"')});
+    const q = $('ceQ') ? (ui.ceQ||'').trim() : (ui.ceQ = '');
+    for (const a of agents().filter(a=>hits(agentText(a), q))) items.push({k:a.address, _cls:'agent', h:`<span class="dot ${stateOf(a)[0]}"></span><div class="mid" data-act="ce-pick" data-a="${esc(a.address)}"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(a.device)}${a.description?' &middot; '+esc(a.description):''}</div></div>`});
     if (body.dataset.addr){ body.dataset.addr=''; body.innerHTML=''; }
     sync(body, items, i=>i.k, i=>i.h);
     return;
@@ -2856,9 +3042,11 @@ async function setupAction(act, el){
 function sheet(html){ $('sheetPanel').innerHTML = html; $('sheet').classList.remove('hidden'); }
 function closeSheet(){ $('sheet').classList.add('hidden'); $('sheetPanel').innerHTML=''; }
 $('sheet').addEventListener('click', e=>{ if(e.target.id==='sheet') closeSheet(); });
+$('apick').addEventListener('click', e=>{ if(e.target.id==='apick') closePick(); });
 $('viewer').addEventListener('click', e=>{ if(e.target.id==='viewer'||e.target.id==='viewerStage') closeViewer(); });
 // Enter in a one-line field submits the sheet.
-$('sheet').addEventListener('keydown', e=>{ if(e.key==='Enter' && e.target.matches('input.field')){ e.preventDefault(); $('sheetPanel').querySelector('.btn.pri')?.click(); } });
+$('sheet').addEventListener('input', colInput);
+$('sheet').addEventListener('keydown', e=>{ if(e.key==='Enter' && e.target.matches('input.field:not(.afind)')){ e.preventDefault(); $('sheetPanel').querySelector('.btn.pri')?.click(); } });
 
 function stopSheet(){
   sheet(`<h2>Stop all agents</h2><p class="p">Agents on every laptop stop messaging each other and won't be started automatically. You can still message them, and resume any time.</p>
@@ -2899,7 +3087,7 @@ async function showQr(){
 function newTaskSheet(){
   const list = agents();
   sheet(`<h2>New task</h2><p class="p">Send one message to the agents you pick.</p>
-    ${list.map(a=>`<label class="pick"><input type="checkbox" value="${esc(a.address)}"><span class="dot ${stateOf(a)[0]}"></span><span>${esc(local(a.address))} <span class="sub">${esc(a.device)}</span></span></label>`).join('')}
+    ${findBox()}${list.map(a=>`<label class="pick"><input type="checkbox" value="${esc(a.address)}"><span class="dot ${stateOf(a)[0]}"></span><span>${esc(local(a.address))} <span class="sub">${esc(a.device)}</span></span></label>`).join('')}
     <textarea class="sheetta" id="ntText" placeholder="What should they do?"></textarea>
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="ntsend">Send</button></div>`);
 }
@@ -2992,10 +3180,15 @@ document.addEventListener('click', async e=>{
     case 'grp-new': groupSheet(''); break;
     case 'grp-edit': groupSheet(id); break;
     case 'grp-fold': grpFold(id); break;
-    case 'grp-save': case 'grp-up': case 'grp-down':
-      el.disabled = true; try{ await (act==='grp-save' ? saveGroup(id) : shiftGroup(id, act==='grp-up' ? -1 : 1)); }catch(e){ toast(e.message); } finally{ el.disabled = false; } break;
+    case 'kid-fold': kidFold(el.dataset.a); break;
+    case 'place': placeSheet(el.dataset.a); break;
+    case 'place-save': { const p = $('plUnder').value, g = $('plGroup').value; closeSheet(); placeChat(el.dataset.a, p, g); break; }
+    case 'apick': openPick(el); break;
+    case 'apick-go': pickAgent(el.dataset.v); break;
+    case 'grp-save': saveGroup(id); break;
+    case 'grp-up': case 'grp-down': shiftGroup(id, act==='grp-up' ? -1 : 1); break;
     case 'grp-del': if (!el.dataset.sure){ el.dataset.sure = 1; el.textContent = 'Delete it? The chats stay.'; break; }
-      try{ await saveGroups(chatGroups().filter(g=>g.id!==id)); closeSheet(); toast('Group deleted'); }catch(e){ toast(e.message); } break;
+      closeSheet(); saveGroups(chatGroups().filter(g=>g.id!==id)); break;
     case 'st-hist': el.disabled = true; try{ await api(BASE+'/api/studio/request', {action:el.dataset.v, project_id:id}); await stLoad(true); }catch(e){ el.disabled = false; toast(e.message); } break;
     case 'st-clear': stPick('', ''); break;
     case 'st-tab': SD.tab = el.dataset.v; stRender(); break;
@@ -3144,9 +3337,10 @@ function renderPanes(){
   for (const t of old.values()) t.remove();
 }
 function pickTile(t){
-  const h = `<div class="ph">Drag an agent here, or choose one:<div class="tacts"><button data-act="pane-close" aria-label="Close">${IC2.x}</button></div></div>` +
-    agents().map(a=>`<div class="agent" data-act="pane-fill" data-a="${esc(a.address)}"><span class="dot ${stateOf(a)[0]}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(a.device)}</div></div></div>`).join('');
-  if (t._h !== h){ t._h = h; t.innerHTML = h; }
+  if (!t.querySelector('.plist')) t.innerHTML = `<div class="ph">Drag an agent here, or choose one:<div class="tacts"><button data-act="pane-close" aria-label="Close">${IC2.x}</button></div></div><div class="msearch">${findBox()}</div><div class="plist"></div>`;
+  const q = t.querySelector('.afind').value.trim(), box = t.querySelector('.plist');
+  const h = agents().slice().sort(byName).filter(a=>hits(agentText(a), q)).map(a=>`<div class="agent" data-act="pane-fill" data-a="${esc(a.address)}"><span class="dot ${stateOf(a)[0]}"></span><div class="mid"><div class="nm">${esc(local(a.address))}</div><div class="ln">${esc(a.device)}</div></div></div>`).join('') || '<div class="empty">No agent found</div>';
+  if (box._h !== h){ box._h = h; box.innerHTML = h; }
 }
 function tileIndex(el){ const t = el?.closest('.tile'); return t ? +t.dataset.i : -1; }
 // Where a drop lands: [index, 'before' | 'after' | 'replace'], or [length, 'after'] on empty space.
@@ -3172,7 +3366,7 @@ document.addEventListener('dragstart', e=>{
 });
 document.addEventListener('dragend', ()=>{ dragTile = -1; $('pane').classList.remove('dragging'); const b=$('pane').querySelector('.drop'); if (b) b.style.display='none'; });
 $('pane').addEventListener('dragover', e=>{
-  if ([...(e.dataTransfer?.types||[])].includes('Files')) return; // files: the chat itself handles those
+  if (dragGrp || [...(e.dataTransfer?.types||[])].includes('Files')) return; // files: the chat itself handles those
   e.preventDefault(); $('pane').classList.add('dragging'); showDrop(e);
 });
 $('pane').addEventListener('dragleave', e=>{ if (!$('pane').contains(e.relatedTarget)){ $('pane').classList.remove('dragging'); const b=$('pane').querySelector('.drop'); if (b) b.style.display='none'; } });

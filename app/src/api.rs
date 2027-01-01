@@ -506,7 +506,8 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                     (c, json!({"studios": studios::list(&d.store)?}))
                 }
             };
-            crate::studio::share(d, changed).await;
+            let d = d.clone(); // in the background: a click doesn't wait for a sleeping laptop
+            tokio::spawn(async move { crate::studio::share(&d, changed).await });
             out
         }
         "studio_request" | "studio_requests" | "studio_answer" => {
@@ -635,7 +636,18 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         "groups_set" => {
             human_only(caller)?;
             let list = serde_json::from_value(p["groups"].clone()).map_err(|e| anyhow!("bad groups: {e}"))?;
-            json!(d.set_groups(&d.central_human(&who), list, p["base"].as_i64().unwrap_or(0)).await?)
+            let under = p.get("under").filter(|u| !u.is_null()).map(|u| serde_json::from_value(u.clone())).transpose().map_err(|e| anyhow!("bad groups: {e}"))?;
+            json!(d.set_groups(&d.central_human(&who), list, under, p["base"].as_i64().unwrap_or(0)).await?)
+        }
+        // Agents may arrange a person's chats too: only how the list looks, never who can do what.
+        "chat_groups" | "chat_groups_edit" => {
+            let h = s(p, "human").filter(|x| !x.is_empty()).map(|x| x.to_lowercase()).unwrap_or_else(|| d.central_human(if is_human { &who } else { DEFAULT_HUMAN }));
+            let people: Vec<String> = d.human_names().into_iter().filter(|n| n != DEFAULT_HUMAN).collect();
+            if !people.contains(&h) && !people.is_empty() {
+                bail!("whose chats? Give human: {}", people.join(" or "));
+            }
+            let g = if method == "chat_groups" { d.store.groups_of(&h)? } else { d.edit_groups(&h, &my_addr, p).await? };
+            json!({"human": h, "groups": g.groups, "under": g.under, "people": people})
         }
         // Does this laptop trust teammates' agents? (Any caller: agents' tools read it.)
         "trust_get" => json!({"team": d.team_trust()}),
