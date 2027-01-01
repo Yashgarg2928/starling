@@ -336,19 +336,20 @@ impl Daemon {
     /// Save a human's groups of chats (the whole list) and send them to the other laptops.
     /// `base` is the version the change was made on: an older one is refused, so a second
     /// window can't undo what the first just did.
-    pub async fn set_groups(self: &Arc<Self>, human: &str, list: Vec<crate::groups::Group>, under: Option<crate::groups::Under>, base: i64) -> Result<crate::groups::Groups> {
+    pub async fn set_groups(self: &Arc<Self>, human: &str, list: Vec<crate::groups::Group>, under: Option<crate::groups::Under>, order: Option<Vec<String>>, base: i64) -> Result<crate::groups::Groups> {
         if !self.is_human(human) {
             bail!("no human named {human:?}");
         }
         let mut groups = crate::groups::clean(list)?;
         let was = self.store.groups_of(human)?;
         let old = was.updated_at;
-        // A page from before chats could sit under others doesn't send `under`: keep it.
+        // A page from before chats could sit under others or be put in order doesn't send those: keep them.
         let under = crate::groups::clean_under(&mut groups, under.unwrap_or(was.under))?;
+        let order = crate::groups::clean_order(order.unwrap_or(was.order));
         if base != old {
             bail!("your groups just changed in another window: try again");
         }
-        let g = crate::groups::Groups { human: human.to_string(), groups, under, updated_at: now_ms().max(old + 1) };
+        let g = crate::groups::Groups { human: human.to_string(), groups, under, order, updated_at: now_ms().max(old + 1) };
         self.store.merge_groups(&g)?;
         self.new_msg.notify_waiters();
         self.broadcast_soon(Frame::Groups { list: vec![g.clone()] });
@@ -367,7 +368,7 @@ impl Daemon {
             }
             Ok(a)
         })?;
-        self.set_groups(human, g.groups, Some(g.under), base).await
+        self.set_groups(human, g.groups, Some(g.under), Some(g.order), base).await
     }
 
     async fn push_groups(&self) {
@@ -2259,7 +2260,7 @@ impl Daemon {
                 for g in list.into_iter().filter(|g| valid_name(&g.human)).take(100) {
                     let Ok(mut groups) = crate::groups::clean(g.groups) else { continue };
                     let Ok(under) = crate::groups::clean_under(&mut groups, g.under) else { continue };
-                    changed |= self.store.merge_groups(&crate::groups::Groups { groups, under, ..g })?;
+                    changed |= self.store.merge_groups(&crate::groups::Groups { groups, under, order: crate::groups::clean_order(g.order), ..g })?;
                 }
                 if changed {
                     self.new_msg.notify_waiters();

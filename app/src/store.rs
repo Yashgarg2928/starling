@@ -128,7 +128,7 @@ impl Store {
                 human TEXT PRIMARY KEY, agent TEXT NOT NULL, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS chat_groups (
                 human TEXT PRIMARY KEY, groups TEXT NOT NULL, updated_at INTEGER NOT NULL,
-                under TEXT NOT NULL DEFAULT '{}');
+                under TEXT NOT NULL DEFAULT '{}', sort TEXT NOT NULL DEFAULT '[]');
             CREATE TABLE IF NOT EXISTS humans (
                 name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, updated_at INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0);
@@ -167,6 +167,7 @@ impl Store {
         add_col(&conn, "sessions", "admin", "INTEGER NOT NULL DEFAULT 0")?;
         add_col(&conn, "remote_agents", "activity", "TEXT NOT NULL DEFAULT ''")?;
         add_col(&conn, "chat_groups", "under", "TEXT NOT NULL DEFAULT '{}'")?;
+        add_col(&conn, "chat_groups", "sort", "TEXT NOT NULL DEFAULT '[]'")?;
         add_col(&conn, "messages", "resolved", "INTEGER NOT NULL DEFAULT 0")?;
         if add_col(&conn, "messages", "updated_at", "INTEGER NOT NULL DEFAULT 0")? {
             conn.execute("UPDATE messages SET updated_at=created_at", [])?;

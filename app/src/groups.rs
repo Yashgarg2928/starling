@@ -42,6 +42,9 @@ pub struct Groups {
     pub groups: Vec<Group>,
     #[serde(default)]
     pub under: Under,
+    /// The person's own order of chats. The ones not in it come after, by name.
+    #[serde(default)]
+    pub order: Vec<String>,
     /// 0: none saved yet.
     pub updated_at: i64,
 }
@@ -98,6 +101,14 @@ pub fn clean_under(list: &mut [Group], mut under: Under) -> Result<Under> {
     Ok(under)
 }
 
+/// Each chat once.
+pub fn clean_order(mut order: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    order.retain(|c| c.len() <= 200 && c.contains('@') && seen.insert(c.clone()));
+    order.truncate(MAX_CHATS);
+    order
+}
+
 /// The chat at the top, above this one (itself if it isn't under any).
 fn top<'a>(under: &'a Under, mut at: &'a str) -> &'a str {
     for _ in 0..=MAX_DEPTH {
@@ -112,7 +123,7 @@ fn strings(v: &Value) -> Vec<String> {
 }
 
 /// An agent's change, merged into what is there: {groups: [{id or name, name, color, add, remove}],
-/// under: {chat: parent, or "" to take it out}, remove_groups: [id or name]}. `addr` checks an
+/// under: {chat: parent, or "" to take it out}, order: [chats, first to last], remove_groups: [id or name]}. `addr` checks an
 /// address and gives it in full. Groups and chats that aren't named stay as they are.
 pub fn edit(g: &mut Groups, p: &Value, new_id: impl Fn() -> String, addr: impl Fn(&str) -> Result<String>) -> Result<()> {
     let find = |l: &[Group], k: &str| l.iter().position(|g| g.id == k).or_else(|| l.iter().position(|g| g.name.to_lowercase() == k.trim().to_lowercase()));
@@ -166,6 +177,9 @@ pub fn edit(g: &mut Groups, p: &Value, new_id: impl Fn() -> String, addr: impl F
             }
         }
     }
+    // The ones given go first, in this order; the rest keep theirs.
+    let first = strings(&p["order"]).iter().map(|a| addr(a)).collect::<Result<Vec<_>>>()?;
+    g.order = clean_order(first.into_iter().chain(std::mem::take(&mut g.order)).collect());
     g.groups = clean(std::mem::take(&mut g.groups))?;
     g.under = clean_under(&mut g.groups, std::mem::take(&mut g.under))?;
     Ok(())
@@ -173,6 +187,11 @@ pub fn edit(g: &mut Groups, p: &Value, new_id: impl Fn() -> String, addr: impl F
 
 /// A renamed agent keeps its place. True if it had one.
 pub fn rename(g: &mut Groups, old: &str, new: &str) -> bool {
+    let sorted = g.order.iter().any(|c| c == old);
+    if sorted {
+        g.order.retain(|c| c != new);
+        g.order.iter_mut().filter(|c| *c == old).for_each(|c| *c = new.to_string());
+    }
     let nested = g.under.iter().any(|(c, p)| c == old || p == old);
     if nested {
         let swap = |a: String| if a == old { new.to_string() } else { a };
@@ -180,7 +199,7 @@ pub fn rename(g: &mut Groups, old: &str, new: &str) -> bool {
     }
     let list = &mut g.groups;
     if !list.iter().any(|g| g.chats.iter().any(|c| c == old)) {
-        return nested;
+        return nested || sorted;
     }
     for g in list {
         g.chats.retain(|c| c != new);
@@ -194,31 +213,32 @@ pub fn rename(g: &mut Groups, old: &str, new: &str) -> bool {
 impl Store {
     pub fn all_groups(&self) -> Result<Vec<Groups>> {
         let c = self.c();
-        let mut st = c.prepare("SELECT human,groups,under,updated_at FROM chat_groups ORDER BY human")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get(3)?)))?;
+        let mut st = c.prepare("SELECT human,groups,under,sort,updated_at FROM chat_groups ORDER BY human")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get(4)?)))?;
         Ok(rows
             .filter_map(|r| r.ok())
-            .map(|(human, j, u, updated_at)| Groups {
+            .map(|(human, j, u, o, updated_at)| Groups {
                 human,
                 groups: serde_json::from_str(&j).unwrap_or_default(),
                 under: serde_json::from_str(&u).unwrap_or_default(),
+                order: serde_json::from_str(&o).unwrap_or_default(),
                 updated_at,
             })
             .collect())
     }
 
     pub fn groups_of(&self, human: &str) -> Result<Groups> {
-        Ok(self.all_groups()?.into_iter().find(|g| g.human == human).unwrap_or_else(|| Groups { human: human.into(), groups: vec![], under: Under::new(), updated_at: 0 }))
+        Ok(self.all_groups()?.into_iter().find(|g| g.human == human).unwrap_or_else(|| Groups { human: human.into(), groups: vec![], under: Under::new(), order: vec![], updated_at: 0 }))
     }
 
     /// Keep the newest (ties: the same one on every laptop). True if it changed.
     pub fn merge_groups(&self, g: &Groups) -> Result<bool> {
         let n = self.c().execute(
-            "INSERT INTO chat_groups(human,groups,under,updated_at) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(human) DO UPDATE SET groups=excluded.groups, under=excluded.under, updated_at=excluded.updated_at
+            "INSERT INTO chat_groups(human,groups,under,sort,updated_at) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(human) DO UPDATE SET groups=excluded.groups, under=excluded.under, sort=excluded.sort, updated_at=excluded.updated_at
              WHERE excluded.updated_at > chat_groups.updated_at
                 OR (excluded.updated_at = chat_groups.updated_at AND excluded.groups > chat_groups.groups)",
-            params![g.human, serde_json::to_string(&g.groups)?, serde_json::to_string(&g.under)?, g.updated_at],
+            params![g.human, serde_json::to_string(&g.groups)?, serde_json::to_string(&g.under)?, serde_json::to_string(&g.order)?, g.updated_at],
         )?;
         Ok(n > 0)
     }
@@ -262,7 +282,7 @@ mod tests {
     #[test]
     fn agents_edit_by_merging() {
         let addr = |a: &str| if a.starts_with("no") { bail!("no agent {a}") } else { Ok(format!("{}@m", a.trim_end_matches("@m"))) };
-        let mut x = Groups { human: "yash".into(), groups: vec![g("a", "Video", "blue", &["x@m", "y@m"])], under: Under::new(), updated_at: 1 };
+        let mut x = Groups { human: "yash".into(), groups: vec![g("a", "Video", "blue", &["x@m", "y@m"])], under: Under::new(), order: vec![], updated_at: 1 };
         let mut go = |p: Value| edit(&mut x, &p, || "new1".into(), addr).map(|_| x.clone());
         let r = go(serde_json::json!({"groups": [{"name": "Store", "add": ["y"]}], "under": {"k": "x"}})).unwrap();
         assert_eq!((r.groups[0].chats.join(","), r.groups[1].chats.join(","), r.groups[1].color.as_str()), ("x@m".into(), "y@m".into(), "teal"));
@@ -274,6 +294,8 @@ mod tests {
         assert_eq!(r.groups.len(), 1);
         assert!(go(serde_json::json!({"groups": [{"id": "zz", "name": "Q"}]})).is_err());
         assert!(go(serde_json::json!({"under": {"k": "nobody"}})).is_err());
+        go(serde_json::json!({"order": ["k", "x"]})).unwrap();
+        assert_eq!(go(serde_json::json!({"order": ["x", "y"]})).unwrap().order, vec!["x@m", "y@m", "k@m"]);
     }
 
     #[test]
@@ -282,7 +304,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let st = Store::open(&dir.join("t.db")).unwrap();
         assert_eq!(st.groups_of("yash").unwrap().updated_at, 0);
-        let mut a = Groups { human: "yash".into(), groups: vec![g("a", "Video", "blue", &["old@mac", "z@pc"])], under: Under::from([("k@mac".into(), "old@mac".into())]), updated_at: 5 };
+        let mut a = Groups { human: "yash".into(), groups: vec![g("a", "Video", "blue", &["old@mac", "z@pc"])], under: Under::from([("k@mac".into(), "old@mac".into())]), order: vec!["z@pc".into(), "old@mac".into()], updated_at: 5 };
         assert!(st.merge_groups(&a).unwrap());
         assert!(!st.merge_groups(&a).unwrap());
         assert!(!st.merge_groups(&Groups { groups: vec![], updated_at: 4, ..a.clone() }).unwrap());
@@ -293,6 +315,7 @@ mod tests {
         assert!(st.merge_groups(&a).unwrap());
         assert_eq!(st.groups_of("yash").unwrap().groups[0].chats, vec!["new@mac", "z@pc"]);
         assert_eq!(st.groups_of("yash").unwrap().under["k@mac"], "new@mac");
+        assert_eq!(st.groups_of("yash").unwrap().order, vec!["z@pc", "new@mac"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

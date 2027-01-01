@@ -636,8 +636,9 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         "groups_set" => {
             human_only(caller)?;
             let list = serde_json::from_value(p["groups"].clone()).map_err(|e| anyhow!("bad groups: {e}"))?;
+            let order = p["order"].as_array().map(|l| l.iter().filter_map(|x| x.as_str()).map(String::from).collect());
             let under = p.get("under").filter(|u| !u.is_null()).map(|u| serde_json::from_value(u.clone())).transpose().map_err(|e| anyhow!("bad groups: {e}"))?;
-            json!(d.set_groups(&d.central_human(&who), list, under, p["base"].as_i64().unwrap_or(0)).await?)
+            json!(d.set_groups(&d.central_human(&who), list, under, order, p["base"].as_i64().unwrap_or(0)).await?)
         }
         // Agents may arrange a person's chats too: only how the list looks, never who can do what.
         "chat_groups" | "chat_groups_edit" => {
@@ -647,7 +648,7 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
                 bail!("whose chats? Give human: {}", people.join(" or "));
             }
             let g = if method == "chat_groups" { d.store.groups_of(&h)? } else { d.edit_groups(&h, &my_addr, p).await? };
-            json!({"human": h, "groups": g.groups, "under": g.under, "people": people})
+            json!({"human": h, "groups": g.groups, "under": g.under, "order": g.order, "people": people})
         }
         // Does this laptop trust teammates' agents? (Any caller: agents' tools read it.)
         "trust_get" => json!({"team": d.team_trust()}),

@@ -1484,27 +1484,48 @@ const groupOf = a => { const t = above(a).pop() || a; return chatGroups().find(g
 // Every change saves the whole list, made from the newest one this page has. It shows at once;
 // saving goes on behind it, one at a time, and a failed one puts the saved list back.
 let grpSaving = 0, grpLine = Promise.resolve(), grpBase = null;
-function saveGroups(groups, under=chatUnder()){
-  if (!grpSaving++) grpBase = S.groups || {groups:[], under:{}, updated_at:0};
-  S.groups = {...S.groups, groups, under}; render();
+function saveGroups(groups, under=chatUnder(), order=S.groups?.order||[]){
+  if (!grpSaving++) grpBase = S.groups || {groups:[], under:{}, order:[], updated_at:0};
+  S.groups = {...S.groups, groups, under, order}; render();
   grpLine = grpLine.then(async ()=>{
     try{
       if (!grpBase) return; // one before it failed: this one was made on top of that
-      grpBase = await api(BASE+'/api/groups', {groups, under, base:grpBase.updated_at||0});
+      grpBase = await api(BASE+'/api/groups', {groups, under, order, base:grpBase.updated_at||0});
       if (grpSaving===1){ S.groups = grpBase; render(); }
     }catch(e){ grpBase = null; toast('Not saved: '+e.message); }
     finally{ if (!--grpSaving && !grpBase){ cursor = 0; refresh(); } }
   });
 }
+// The person's own order; chats they haven't placed come after, by name.
+function sortedChats(){
+  const at = new Map((S?.groups?.order||[]).map((a, i)=>[a, i])), n = a => at.get(a.address) ?? 1e9;
+  return agents().slice().sort((a, b)=>n(a)-n(b) || byName(a, b));
+}
+// The chats shown next to this one: under the same chat, or in the same group.
+function beside(addr){
+  const up = a => { const p = chatUnder()[a]; return agentByAddr(p) ? p : ''; }, p = up(addr), g = groupOf(addr);
+  return sortedChats().map(a=>a.address).filter(a=>up(a)===p && (p || groupOf(a)===g));
+}
+// Put a chat just before or after another one, where that one is.
+function placeBeside(addr, to, after){
+  const l = sortedChats().map(a=>a.address).filter(a=>a!==addr); l.splice(l.indexOf(to)+(after?1:0), 0, addr);
+  const order = [...l, ...(S.groups?.order||[]).filter(a=>!agentByAddr(a))], p = chatUnder()[to];
+  if (agentByAddr(p)) placeChat(addr, p, '', order); else placeChat(addr, '', groupOf(to)?.id||'', order);
+}
+function shiftChat(addr, by){
+  const l = beside(addr), i = l.indexOf(addr), to = l[i+by]; if (!to) return toast(by<0 ? 'Already first' : 'Already last');
+  placeBeside(addr, to, by>0); toast(`${local(addr)} is now number ${i+by+1} of ${l.length}`);
+}
 // Put a chat in a group ('' for none) or under another chat.
-function placeChat(addr, parent, gid){
+function placeChat(addr, parent, gid, order){
   const under = {...chatUnder()}, was = groupOf(addr)?.id || '';
-  if (parent ? under[addr]===parent : !under[addr] && was===gid) return;
+  const same = parent ? under[addr]===parent : !under[addr] && was===gid;
+  if (same) return order && saveGroups(chatGroups(), under, order);
   if (parent && (parent===addr || above(parent).includes(addr))) return toast('A chat can\'t go under itself');
   if (parent) under[addr] = parent; else delete under[addr];
   if (parent) kidShut.delete(parent);
-  saveGroups(chatGroups().map(g=>({...g, chats: g.chats.filter(c=>c!==addr).concat(!parent && g.id===gid ? [addr] : [])})), under);
-  if (parent) toast(`${local(addr)} is now under ${local(parent)}`);
+  saveGroups(chatGroups().map(g=>({...g, chats: g.chats.filter(c=>c!==addr).concat(!parent && g.id===gid ? [addr] : [])})), under, order);
+  if (parent && !order) toast(`${local(addr)} is now under ${local(parent)}`);
 }
 function placeSheet(addr){
   const g = groupOf(addr), p = chatUnder()[addr] || '', all = chatGroups();
@@ -1512,6 +1533,7 @@ function placeSheet(addr){
     ${agentBtn({id:'plUnder', val:p, none:'None, on its own', skip:[addr, ...agents().map(a=>a.address).filter(a=>above(a).includes(addr))]})}
     <div id="plGrp"${p?' class="hidden"':''}><div class="sub" style="margin:14px 0 6px">Group</div>
     <select class="field" id="plGroup" aria-label="Group"><option value="">No group</option>${all.map(x=>`<option value="${esc(x.id)}"${x===g?' selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+    ${beside(addr).length>1?`<div style="display:flex;gap:10px;margin-top:12px"><button class="link" data-act="chat-up" data-a="${esc(addr)}">Move up</button><button class="link" data-act="chat-down" data-a="${esc(addr)}">Move down</button></div>`:''}
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="link" data-act="close">Cancel</button><button class="btn pri" data-act="place-save" data-a="${esc(addr)}">Save</button></div>`);
   $('plUnder').addEventListener('change', e=>$('plGrp').classList.toggle('hidden', !!e.target.value));
 }
@@ -1550,7 +1572,7 @@ const agentText = a => [a.address, local(a.address), a.device, a.description, gr
 const hits = (text, q) => q.toLowerCase().split(/\s+/).every(w=>text.includes(w));
 const findBox = (attrs='') => `<input class="field afind" type="search" placeholder="Search agents" aria-label="Search agents" autocomplete="off" spellcheck="false" enterkeyhint="search" ${attrs}>`;
 UPDATE.agents = v => {
-  const box = $('agList'), items = [], q = (ui.agQ||'').trim(), all = agents().slice().sort(byName), U = chatUnder();
+  const box = $('agList'), items = [], q = (ui.agQ||'').trim(), all = sortedChats(), U = chatUnder();
   let show = null; // while searching: the matches, and the chats above them
   if (q){ show = new Set(); for (const a of all) if (hits(agentText(a), q)){ show.add(a.address); above(a.address).forEach(x=>show.add(x)); } }
   const live = new Map(all.filter(a=>!show || show.has(a.address)).map(a=>[a.address, a])), kids = new Map(), tops = [];
@@ -1579,14 +1601,21 @@ UPDATE.agents = v => {
   sync(box, items, i=>i.k, i=>i.h, el=>{ if (el.dataset.k.includes('@') || /^g:./.test(el.dataset.k)) el.draggable = true; });
   items.forEach((it, i)=>{ const el = box.children[i]; el.dataset.g = it.g; for (const [n, x] of [['--gc', it.gc], ['--d', it.d]]) if (x) el.style.setProperty(n, x); else el.style.removeProperty(n); });
 };
-// Drag a chat from the list onto another chat to put it under that one, or onto a group (or
-// "Not in a group") to move it there.
+// Drag a chat from the list: onto the top or bottom edge of another chat to put it above or
+// below that one, onto its middle to put it under it, or onto a group (or "Not in a group") to
+// move it there.
 let dragChat = '';
 const grpOver = e => { const t = dragChat ? e.target.closest?.('#agList > [data-g]') : null, k = t?.dataset.k; return t && k!==dragChat && !(k.includes('@') && above(k).includes(dragChat)) ? t : null; };
-const grpMark = t => document.querySelectorAll('#agList > [data-g]').forEach(x=>x.classList.toggle('into', x === t));
-document.addEventListener('dragover', e=>{ const t = grpOver(e); if (t) e.preventDefault(); if (dragChat) grpMark(t && t.dataset.k.startsWith('n:') ? t.previousSibling : t); });
-document.addEventListener('drop', e=>{ const t = grpOver(e); if (!t) return; e.preventDefault(); const k = t.dataset.k; k.includes('@') ? placeChat(dragChat, k) : placeChat(dragChat, '', t.dataset.g); });
-document.addEventListener('dragend', ()=>{ dragChat = ''; grpMark(null); });
+// Where on a chat: -1 above it, 1 below it, 0 under it.
+const dropEdge = (e, t) => { if (!t.dataset.k.includes('@')) return 0; const r = t.getBoundingClientRect(), y = (e.clientY - r.top) / r.height; return y < .3 ? -1 : y > .7 ? 1 : 0; };
+function grpMark(t, edge=0){
+  let line = t; // below a chat is below the ones under it too
+  if (t && edge>0) for (let n = t.nextSibling; n?.dataset.k.includes('@') && above(n.dataset.k).includes(t.dataset.k); n = n.nextSibling) line = n;
+  for (const x of document.querySelectorAll('#agList > [data-g]')){ x.classList.toggle('into', x===t && !edge); x.classList.toggle('dropup', x===t && edge<0); x.classList.toggle('dropdn', x===line && edge>0); }
+}
+document.addEventListener('dragover', e=>{ const t = grpOver(e); if (t) e.preventDefault(); if (dragChat) t && t.dataset.k.startsWith('n:') ? grpMark(t.previousSibling) : grpMark(t, t ? dropEdge(e, t) : 0); });
+document.addEventListener('drop', e=>{ const t = grpOver(e); if (!t) return; e.preventDefault(); const k = t.dataset.k, edge = dropEdge(e, t); edge ? placeBeside(dragChat, k, edge>0) : k.includes('@') ? placeChat(dragChat, k) : placeChat(dragChat, '', t.dataset.g); });
+document.addEventListener('dragend', ()=>{ if (dragChat) grpMark(null); dragChat = ''; });
 
 // Drag a group by its name to put it in another place: it takes the place of the group it is
 // dropped on. (On a phone: Move up and Move down in Edit group.)
@@ -3181,6 +3210,8 @@ document.addEventListener('click', async e=>{
     case 'grp-edit': groupSheet(id); break;
     case 'grp-fold': grpFold(id); break;
     case 'kid-fold': kidFold(el.dataset.a); break;
+    case 'chat-up': shiftChat(el.dataset.a, -1); break;
+    case 'chat-down': shiftChat(el.dataset.a, 1); break;
     case 'place': placeSheet(el.dataset.a); break;
     case 'place-save': { const p = $('plUnder').value, g = $('plGroup').value; closeSheet(); placeChat(el.dataset.a, p, g); break; }
     case 'apick': openPick(el); break;
