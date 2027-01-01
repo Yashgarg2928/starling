@@ -487,7 +487,28 @@ pub async fn dispatch(d: &Arc<Daemon>, caller: &Caller, method: &str, p: &Value)
         }
         // ---------- The studio map (studio.rs) ----------
         "studio_push" => crate::studio::push(d, p).await?,
-        "studio_get" => crate::studio::get(d)?,
+        "studio_get" => crate::studio::get(d, &s(p, "studio").filter(|x| !x.is_empty()).unwrap_or_else(|| "main".into()))?,
+        "studio_read" | "studio_edit" | "studio_set" | "studio_delete" => {
+            use crate::studio::studios;
+            let by = if is_human { d.central_human(&who) } else { my_addr.clone() };
+            if matches!(method, "studio_set" | "studio_delete") {
+                human_only(caller)?;
+            }
+            let (changed, out) = match method {
+                "studio_read" => (vec![], studios::read(&d.store, &by, is_human, &s(p, "studio").unwrap_or_default())?),
+                "studio_edit" => studios::edit(&d.store, &by, is_human, p)?,
+                "studio_set" => {
+                    let (id, c) = studios::set(&d.store, &by, p)?;
+                    (c, json!({"id": id, "studios": studios::list(&d.store)?}))
+                }
+                _ => {
+                    let c = studios::delete(&d.store, &s(p, "id").unwrap_or_default())?;
+                    (c, json!({"studios": studios::list(&d.store)?}))
+                }
+            };
+            crate::studio::share(d, changed).await;
+            out
+        }
         "studio_request" | "studio_requests" | "studio_answer" => {
             let by = if is_human { d.central_human(&who) } else { my_addr.clone() };
             crate::studio::call(d, method, &by, is_human, p).await?

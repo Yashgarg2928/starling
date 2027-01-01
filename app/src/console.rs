@@ -82,6 +82,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
         .route("/api/mind", get(mind_get).post(mind_post))
         .route("/api/queue", post(queue_post))
         .route("/api/studio", get(studio_get))
+        .route("/api/studios", post(studios_post))
         .route("/api/studio/file", get(studio_file))
         .route("/api/studio/request", post(studio_request))
         .route("/api/mind/file", get(mind_file))
@@ -271,6 +272,7 @@ async fn state(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap,
         "humans": d.human_names(),
         "central": dispatch(&d, &caller, "central_get", &json!({})).await.map_err(err)?,
         "groups": dispatch(&d, &caller, "groups_get", &json!({})).await.map_err(err)?,
+        "studios": crate::studio::studios::list(&d.store).map_err(err)?,
         "paused": paused,
         "paused_by": if paused { d.store.get("paused_by").map_err(err)? } else { None },
         "agents": agents["agents"],
@@ -1234,10 +1236,25 @@ async fn studio_request(State(d): State<Arc<Daemon>>, method: Method, headers: H
     Ok(Json(dispatch(&d, &caller, "studio_request", &p).await.map_err(err)?))
 }
 
-/// The studio map (read only here: it is fed by `starling studio push`).
-async fn studio_get(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap) -> ApiResult {
-    check(&d, &method, &headers)?;
-    Ok(Json(crate::studio::get(&d).map_err(err)?))
+#[derive(Deserialize)]
+struct StudioQ {
+    #[serde(default)]
+    studio: String,
+}
+
+/// One studio's map: the pushed one, or ?studio=<id>.
+async fn studio_get(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Query(q): Query<StudioQ>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    Ok(Json(dispatch(&d, &caller, "studio_get", &json!({"studio": q.studio})).await.map_err(err)?))
+}
+
+/// Make, rename or delete a studio, or choose its agents: {method: studio_set|studio_delete, params}.
+async fn studios_post(State(d): State<Arc<Daemon>>, method: Method, headers: HeaderMap, Json(b): Json<AdminBody>) -> ApiResult {
+    let caller = check(&d, &method, &headers)?;
+    if !["studio_set", "studio_delete"].contains(&b.method.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "unknown method".into()));
+    }
+    Ok(Json(dispatch(&d, &caller, &b.method, &b.params).await.map_err(err)?))
 }
 
 /// One card in full, or a change: {method: mind_get|mind_add|mind_update|mind_attach|mind_rm, params}.

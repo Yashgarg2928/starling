@@ -614,6 +614,12 @@ svg.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke
   #rail .nav:not(.on){color:var(--dim)}
   #rail .nav:not(.on):hover{color:var(--text)}
   #rail .fold{margin-top:auto}
+  #rail{overflow-y:auto}
+  #rail .nav{flex:0 0 auto}
+  #rail .lb{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  #railSt{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  #railSt .nav{width:100%}
+  #railSt .new{color:var(--faint)}
   #rail.mini{width:60px;flex-basis:60px}
   #rail.mini .lb{display:none}
   #rail.mini .nav{justify-content:center;padding:0}
@@ -690,8 +696,8 @@ svg.ic{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:currentColor;stroke
       <button class="nav" data-go="needs" aria-label="Needs you"><svg class="ic" aria-hidden="true"><use href="#i-needs"/></svg><span class="lb">Needs you</span><span class="count hidden" data-badge="needs"></span></button>
       <button class="nav" data-go="agents" aria-label="Agents"><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg><span class="lb">Agents</span><span class="count unread hidden" data-badge="unread"></span></button>
       <button class="nav" data-go="queue" aria-label="Queue"><svg class="ic" aria-hidden="true"><use href="#i-queue"/></svg><span class="lb">Queue</span></button>
-      <button class="nav" data-go="studio" aria-label="Studio"><svg class="ic" aria-hidden="true"><use href="#i-studio"/></svg><span class="lb">Studio</span></button>
       <button class="nav" data-go="mind" aria-label="Mind"><svg class="ic" aria-hidden="true"><use href="#i-mind"/></svg><span class="lb">Mind</span></button>
+      <div id="railSt"></div>
       <button class="nav fold" data-act="rail" id="railBtn"><svg class="ic" aria-hidden="true"><use href="#i-fold"/></svg><span class="lb">Collapse</span></button>
     </aside>
     <div id="view"></div>
@@ -990,7 +996,8 @@ function onRoute(){
   if (a){ route = {v:'thread', addr:decodeURIComponent(a[1]), from: route.v==='thread'?route.from:route.v}; }
   else { let v=(h.match(/^#\/(\w+)/)||[])[1]; if (v==='inbox') v='needs';
     if (v==='setup' || v==='activity'){ history.replaceState(null, '', location.pathname + '#/agents'); ui.float = v; } // old links: these are windows now
-    route={v:['central','needs','agents','queue','studio','mind'].includes(v)?v:'agents'}; }
+    route={v:['central','needs','agents','queue','studio','mind'].includes(v)?v:'agents'};
+    if (v==='studio') route.s = (h.match(/^#\/studio\/([\w-]+)$/)||[])[1] || studios()[0].id; }
   mounted = null; render();
 }
 window.addEventListener('hashchange', onRoute);
@@ -1014,9 +1021,10 @@ function render(){
   $('banner').classList.toggle('hidden', !S.paused);
   if (S.paused) $('bannerTxt').textContent = 'All agents stopped' + (S.paused_by ? ' by ' + (S.paused_by===me?'you':title(S.paused_by)) : '');
   const tabV = route.v==='thread' ? (route.from||'agents') : route.v;
+  railStudios();
   document.querySelectorAll('[data-admin]').forEach(b=>b.classList.toggle('hidden', !S.me.admin));
   document.querySelector('main').classList.toggle('full', FULL.includes(route.v));
-  document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV));
+  document.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on', b.dataset.go===tabV || b.dataset.go===stHash(route)));
 
   // On wide screens chats live in the panes on the right (side by side); on phones a chat
   // replaces the view.
@@ -1804,12 +1812,50 @@ function stMatch(p){
 const stProjects = () => { const rank = {active:0, paused:1, done:2, cancelled:3};
   return SD.d.projects.filter(stMatch).sort((a,b)=>rank[a.status]-rank[b.status] || (b.created_at||0)-(a.created_at||0)); };
 
+// Every studio (studios.rs): "main" comes from a laptop's file, the others live in Starling.
+// Each has its own place in the menu; on phones the Studio tab lists them.
+const studios = () => S?.studios?.length ? S.studios : [{id:'main', name:'Studio'}];
+const studioNow = () => studios().find(x=>x.id===route.s) || studios()[0];
+const stHash = r => r.v==='studio' ? 'studio/'+(r.s||'main') : '';
+function railStudios(){
+  const box = $('railSt'), mini = $('rail').classList.contains('mini');
+  const h = studios().map(x=>`<button class="nav" data-go="studio/${esc(x.id)}" aria-label="${esc(x.name)}" title="${mini||x.name.length>16?esc(x.name):''}"><svg class="ic" aria-hidden="true"><use href="#i-studio"/></svg><span class="lb">${esc(x.name)}</span></button>`).join('') +
+    `<button class="nav new" data-act="sd-new" aria-label="New studio" title="${mini?'New studio':''}"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lb">New studio</span></button>`;
+  if (box._h !== h){ box._h = h; box.innerHTML = h; }
+}
+function studiosSheet(){
+  sheet(`<h2>Studios</h2>${studios().map(x=>`<button class="prow" data-act="sd-go" data-id="${esc(x.id)}"><svg class="ic"><use href="#i-studio"/></svg>${esc(x.name)}</button>`).join('')}
+    <div class="mline"></div><button class="prow" data-act="sd-new">New studio</button>`);
+}
+function studioSheet(id){
+  const x = id && studios().find(y=>y.id===id), main = id==='main', on = x?.editors||[], known = agents().slice().sort(byName);
+  // Agents on the list that aren't around right now stay on it.
+  const rows = known.map(a=>[a.address, local(a.address), a.device]).concat(on.filter(e=>!known.some(a=>a.address===e)).map(e=>[e, local(e), devOf(e)])).filter(r=>r[0]!==x?.keeper);
+  const keeper = main && x.keeper ? `<div class="sub" style="margin-bottom:6px">${esc(local(x.keeper))} keeps this studio, from a file on ${esc(x.device)}, and can always change it. ${x.editors?'Only the agents ticked here can ask it for changes.':'Right now any agent can ask it for changes. Once you save a choice here, only the ticked agents can.'}</div>` : '';
+  sheet(`<h2>${x?'Studio settings':'New studio'}</h2><input class="field" id="sdName" maxlength="60" placeholder="Name" autocomplete="off" value="${esc(x?.name||'')}">
+    <div class="sub" style="margin:14px 0 4px;color:var(--text);font-weight:600">Agents who can change it</div>${keeper}
+    <div id="sdWho">${rows.map(([a, n, d])=>`<label class="pick"><input type="checkbox" value="${esc(a)}"${on.includes(a)?' checked':''}><span>${esc(n)} <span class="sub">${esc(d)}</span></span></label>`).join('') || '<div class="sub">No agents yet.</div>'}</div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:14px">${x&&!main?`<button class="link" data-act="sd-del" data-id="${esc(id)}">Delete studio</button>`:''}<button class="link" style="margin-left:auto" data-act="close">Cancel</button><button class="btn pri" data-act="sd-save" data-id="${esc(id||'')}">${x?'Save':'Create'}</button></div>`);
+  if (!x && wide()) $('sdName').focus();
+}
+async function saveStudio(id){
+  const name = $('sdName').value.trim(); if (!name) return toast('Give the studio a name');
+  const x = studios().find(y=>y.id===id), editors = [...document.querySelectorAll('#sdWho input:checked')].map(b=>b.value), p = {id, name, editors};
+  const same = (x?.editors||[]).slice().sort().join() === editors.slice().sort().join();
+  if (x && same) delete p.editors; // only renamed: who can change it stays as it was
+  if (x && x.name===name) delete p.name;
+  if (x && !p.name && !p.editors) return closeSheet();
+  const r = await api(BASE+'/api/studios', {method:'studio_set', params:p});
+  S.studios = r.studios; closeSheet(); if (!id) go('studio/'+r.id); else { render(); stLoad(true); }
+}
 MOUNT.studio = v => {
+  if (SD.s !== route.s){ Object.assign(SD, {s:route.s, d:null, proj:'', team:'', tab:'projects', f:{type:'', dept:'', dev:'', st:''}}); SD.io = new Map(); }
   const sel = k => `<select data-stf="${k}" aria-label="${{type:'Type',dept:'Department',dev:'Device',st:'Status'}[k]}"></select>`;
   v.innerHTML = `<div id="studio"><div class="stbar">
       <button class="ib" data-act="st-exit" aria-label="Back to Starling" title="Back to Starling"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
       <h1 id="stName">Studio</h1><span class="stfeed" id="stFeed"></span><div class="stflt" id="stFlt">${['type','dept','dev','st'].map(sel).join('')}</div>
-      <button class="link fl" data-act="st-flt">Filter</button></div>
+      <button class="link fl" data-act="st-flt">Filter</button>
+      <button class="ib" data-act="sd-edit" aria-label="Studio settings" title="Rename, and who can change it">${MORE}</button></div>
     <div class="stbody"><div id="stMap"><div id="stWorld"></div>
       <div class="stkey"><span><i class="s-done"></i>Done</span><span><i class="s-active"></i>Working</span><span><i class="s-blocked"></i>Blocked</span><span><i class="s-next"></i>Next</span></div>
       <div class="stzoom"><button data-act="st-zoom" data-z="0.8" aria-label="Zoom out">-</button><button data-act="st-fit">Fit</button><button data-act="st-zoom" data-z="1.25" aria-label="Zoom in">+</button></div></div>
@@ -1822,16 +1868,17 @@ MOUNT.studio = v => {
 UPDATE.studio = () => {};
 setInterval(()=>{ if (!document.hidden && route.v==='studio') stLoad(true); }, 5000);
 async function stLoad(quiet){
-  try{ const d = await api(BASE+'/api/studio'); SD.d = d; SD.err = ''; if (route.v==='studio' && $('studio')) stRender(); }
-  catch(e){ SD.err = e.message; if ($('stFeed')){ $('stFeed').textContent = 'Not updating: '+e.message; $('stFeed').classList.add('old'); } if (!quiet) toast(e.message); }
+  const sid = SD.s;
+  try{ const d = await api(BASE+'/api/studio'+(sid && sid!=='main' ? '?studio='+encodeURIComponent(sid) : '')); if (sid !== SD.s) return; SD.d = d; SD.err = ''; if (route.v==='studio' && $('studio')) stRender(); }
+  catch(e){ if (sid !== SD.s) return; SD.err = e.message; if ($('stFeed')){ $('stFeed').textContent = 'Not updating: '+e.message; $('stFeed').classList.add('old'); } if (!quiet) toast(e.message); }
 }
 function stRender(){
   const d = SD.d, box = $('stWorld'); if (!d || !box) return;
   if (SD.proj && !stBy('projects', SD.proj)) SD.proj = '';
   if (SD.team && !stBy('teams', SD.team)) SD.team = '';
   const old = d.feed && d.now-d.feed.at > STALE, run = stRun(d.agents).length;
-  $('stFeed').textContent = !d.feed ? '' : old ? `Last update ${ago(d.feed.at)} ago from ${d.feed.device}` : `${stPlur(run,'agent')} running`;
-  $('stFeed').classList.toggle('old', !!old); $('stName').textContent = d.feed?.name || 'Studio';
+  $('stFeed').textContent = !d.feed ? '' : old ? `Last update ${ago(d.feed.at)} ago from ${d.feed.device}` : `${stPlur(run,'agent')} running`; if (!d.feed && d.agents.length) $('stFeed').textContent = `${stPlur(run,'agent')} running`;
+  $('stFeed').classList.toggle('old', !!old); $('stName').textContent = studioNow().name;
   const opts = {type:['All types', d.project_types], dept:['All departments', stOrd(d.departments)], dev:['All devices', d.devices],
     st:['Any status', [...Object.entries(STP).map(([id,name])=>({id,name})), {id:'waiting',name:'Waiting on someone'}, {id:'blocked',name:'Has a blocked step'}]]};
   for (const s of $('stFlt').children){ const [all, l] = opts[s.dataset.stf], k = s.dataset.stf;
@@ -1839,7 +1886,10 @@ function stRender(){
     const h = `<option value="">${all}</option>`+l.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
     if (s._h!==h){ s._h = h; s.innerHTML = h; } s.value = SD.f[k]; s.classList.toggle('on', !!SD.f[k]); }
   if (!d.teams.length){ $('stMap').querySelector('.stkey').classList.add('hidden'); box.innerHTML = '';
-    $('stSide').innerHTML = '<div class="empty">No studio data yet. It appears here once a laptop runs starling studio push.</div>'; return; }
+    const ed = studioNow().editors||[], own = SD.s!=='main';
+    $('stSide').innerHTML = !own ? '<div class="empty">No studio data yet. It appears here once a laptop runs starling studio push.</div>'
+      : ed.length ? `<div class="empty">Nothing in this studio yet. Ask ${esc(ed.map(local).join(' or '))} to set it up: say which departments, teams and projects you want.</div>`
+      : '<div class="empty">Nothing in this studio yet. First choose the agents who can change it.<br><br><button class="btn" data-act="sd-edit">Choose agents</button></div>'; return; }
   $('stMap').querySelector('.stkey').classList.remove('hidden');
   stDraw(); stSide();
 }
@@ -2863,7 +2913,8 @@ async function sendNewTask(){
 
 // ============ actions (one delegated handler) ============
 document.addEventListener('click', async e=>{
-  const g = e.target.closest('[data-go]'); if (g){ if (wide() && !FULL.includes(g.dataset.go)) toggleSide(false); go(g.dataset.go); return; }
+  const g = e.target.closest('[data-go]'); if (g){ if (g.dataset.go==='studio' && !wide() && studios().length>1) return studiosSheet();
+    if (wide() && !FULL.includes(g.dataset.go.split('/')[0])) toggleSide(false); go(g.dataset.go); return; }
   const el = e.target.closest('[data-act]');
   if (!el){ const row = e.target.closest('.agent[data-k]'); if(row) openThread(row.dataset.k);
     const aa = e.target.closest('.aa[data-k]'); if(aa && !e.target.closest('a,summary')){ const id=aa.dataset.k; ui.open.has(id)?ui.open.delete(id):ui.open.add(id); aa.classList.toggle('open'); render(); }
@@ -2932,6 +2983,12 @@ document.addEventListener('click', async e=>{
     case 'st-io': SD.io.set(id, !el.dataset.o); stSide(); break;
     case 'st-ptab': SD.ptab = el.dataset.v; stSide(); break;
     case 'st-queue': go('queue'); break;
+    case 'sd-new': studioSheet(''); break;
+    case 'sd-edit': studioSheet(studioNow().id); break;
+    case 'sd-go': closeSheet(); go('studio/'+id); break;
+    case 'sd-save': el.disabled = true; try{ await saveStudio(id); }catch(e){ toast(e.message); } finally{ el.disabled = false; } break;
+    case 'sd-del': if (!el.dataset.sure){ el.dataset.sure = 1; el.textContent = 'Delete it and everything in it?'; break; }
+      try{ S.studios = (await api(BASE+'/api/studios', {method:'studio_delete', params:{id}})).studios; closeSheet(); go('agents'); toast('Studio deleted'); }catch(e){ toast(e.message); } break;
     case 'grp-new': groupSheet(''); break;
     case 'grp-edit': groupSheet(id); break;
     case 'grp-fold': grpFold(id); break;

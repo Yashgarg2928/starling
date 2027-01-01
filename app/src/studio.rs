@@ -23,6 +23,9 @@ use serde_json::{Value, json};
 
 use crate::{daemon::Daemon, proto::now_ms, store::Store};
 
+#[path = "studios.rs"]
+pub mod studios;
+
 /// (record kind, its list in the file)
 const KINDS: [(&str, &str); 6] = [
     ("department", "departments"),
@@ -71,7 +74,7 @@ impl Store {
     /// Save a record if it's new here or newer than ours. True if it changed.
     pub fn studio_put(&self, r: &Rec) -> Result<bool> {
         let json = serde_json::to_string(&r.item)?;
-        let ok = r.id == FEED || r.id.split_once('/').is_some_and(|(k, i)| (k == "request" || KINDS.iter().any(|x| x.0 == k)) && good_id(i));
+        let ok = r.id == FEED || studios::good_rec(&r.id) || r.id.split_once('/').is_some_and(|(k, i)| (k == "request" || KINDS.iter().any(|x| x.0 == k)) && good_id(i));
         if !ok || !r.item.is_object() || json.len() > MAX_REC || (r.deleted && r.updated_at < now_ms() - KEEP_DELETED) {
             return Ok(false);
         }
@@ -295,7 +298,7 @@ fn apply(store: &Store, state: &Value, device: &str, take_over: bool) -> Result<
         put(id, item.clone(), false)?;
     }
     for (id, o) in &old {
-        if !o.deleted && id != FEED && !id.starts_with("request/") && !new.contains_key(id) {
+        if !o.deleted && id != FEED && !id.starts_with("request/") && !studios::good_rec(id) && !new.contains_key(id) {
             removed += 1;
             put(id, json!({}), true)?;
         }
@@ -466,6 +469,13 @@ pub async fn push(d: &Arc<Daemon>, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// Send changed records to the other laptops.
+pub async fn share(d: &Daemon, recs: Vec<Rec>) {
+    for b in batches(recs) {
+        d.push_studio(b).await;
+    }
+}
+
 fn requests(rows: &[Rec]) -> Vec<&Rec> {
     let mut l: Vec<&Rec> = rows.iter().filter(|r| !r.deleted && r.id.starts_with("request/")).collect();
     l.sort_by_key(|r| (r.item["at"].as_i64().unwrap_or(0), r.id.clone()));
@@ -477,13 +487,16 @@ fn requests(rows: &[Rec]) -> Vec<&Rec> {
 /// builder reads (`starling studio requests`), puts in its file and answers.
 fn request(store: &Store, by: &str, human: bool, p: &Value) -> Result<Rec> {
     let rows = store.studio_rows()?;
-    let feed = rows.iter().find(|r| r.id == FEED).ok_or_else(|| anyhow!("there is no studio here yet"))?;
+    if !rows.iter().any(|r| r.id == FEED) {
+        bail!("there is no studio here yet");
+    }
     let (action, project, stage) = (st(p, "action"), st(p, "project_id"), st(p, "stage_id"));
     if !ACTIONS.contains(&action) {
         bail!("action must be one of: {}", ACTIONS.join(", "));
     }
-    if matches!(action, "history" | "bring_back") && !human && st(&feed.item, "owner") != by {
-        bail!("only a person, or the agent that keeps the studio, can move a project to or from history");
+    let chosen = studios::may_ask(&rows, by, human)?;
+    if matches!(action, "history" | "bring_back") && !chosen {
+        bail!("only a person, or an agent a person chose for the studio, can move a project to or from history");
     }
     if !good_id(project) || (!stage.is_empty() && !good_id(stage)) {
         bail!("project_id and stage_id: letters, numbers, - _ and . only, up to 80");
@@ -571,14 +584,17 @@ fn answer(store: &Store, device: &str, by: &str, human: bool, p: &Value) -> Resu
 /// studio_request, studio_requests and studio_answer.
 pub async fn call(d: &Arc<Daemon>, method: &str, by: &str, human: bool, p: &Value) -> Result<Value> {
     let changed = match method {
-        "studio_request" => vec![request(&d.store, by, human, p)?],
+        "studio_request" => match studios::studio_of(&d.store.studio_rows()?, st(p, "project_id")) {
+            Some(sid) => studios::history(&d.store, &sid, by, human, p)?,
+            None => vec![request(&d.store, by, human, p)?],
+        },
         "studio_answer" => answer(&d.store, &d.name, by, human, p)?,
         _ => {
             let rows = d.store.studio_rows()?;
             return Ok(json!({"requests": requests(&rows).into_iter().filter(|r| st(&r.item, "state") == "open").map(|r| &r.item).collect::<Vec<_>>()}));
         }
     };
-    let out = json!({"request": changed.iter().find(|r| !r.deleted).map(|r| &r.item)});
+    let out = json!({"request": changed.iter().find(|r| !r.deleted && r.id.starts_with("request/")).map(|r| &r.item)});
     for b in batches(changed) {
         d.push_studio(b).await;
     }
@@ -591,7 +607,7 @@ pub fn check_link(store: &Store, project: &str, stage: &str) -> Result<()> {
         return if stage.is_empty() { Ok(()) } else { bail!("stage_id needs a project_id") };
     }
     let rows = store.studio_rows()?;
-    let p = rows.iter().find(|r| !r.deleted && r.id == format!("project/{project}")).ok_or_else(|| anyhow!("there is no project {project} in the studio"))?;
+    let p = rows.iter().find(|r| !r.deleted && studios::split(&r.id).is_some_and(|x| x.1 == "project" && x.2 == project)).ok_or_else(|| anyhow!("there is no project {project} in the studio"))?;
     if !stage.is_empty() && !p.item["stages"].as_array().into_iter().flatten().any(|s| st(s, "id") == stage) {
         bail!("project {project} has no step {stage}");
     }
@@ -599,7 +615,7 @@ pub fn check_link(store: &Store, project: &str, stage: &str) -> Result<()> {
 }
 
 /// The whole map, with what Starling itself knows about each agent that is on the mesh.
-pub fn get(d: &Daemon) -> Result<Value> {
+pub fn get(d: &Daemon, sid: &str) -> Result<Value> {
     let mut live: HashMap<String, Value> = HashMap::new();
     for a in d.store.agents()? {
         live.insert(format!("{}@{}", a.name, d.name), json!({"status": d.agent_status(&a), "activity": a.activity}));
@@ -610,6 +626,10 @@ pub fn get(d: &Daemon) -> Result<Value> {
         live.insert(r.addr.clone(), json!({"status": status, "activity": r.activity}));
     }
     let rows = d.store.studio_rows()?;
+    let main = sid == studios::MAIN;
+    if !main && !studios::list(&d.store)?.iter().any(|s| s["id"] == sid) {
+        bail!("this studio was deleted");
+    }
     // Open ones, and the last day's answers, so a button can say what became of it.
     let asked: Vec<&Value> = requests(&rows).into_iter().map(|r| &r.item).filter(|i| i["answered_at"].as_i64().is_none_or(|t| t > now - 86_400_000)).collect();
     let tasks: Vec<Value> = d.store.tasks()?.iter().filter(|t| !t.closed() && !t.project_id.is_empty()).map(crate::queue::view).collect();
@@ -618,12 +638,12 @@ pub fn get(d: &Daemon) -> Result<Value> {
         out[list] = json!([]);
     }
     for r in rows.into_iter().filter(|r| !r.deleted) {
-        let kind = r.id.split('/').next().unwrap_or("");
-        if r.id == FEED {
+        if r.id == FEED && main {
             out["feed"] = r.item;
             continue;
         }
-        let Some((_, list)) = KINDS.iter().find(|k| k.0 == kind) else { continue };
+        let Some((s, kind, _)) = studios::split(&r.id) else { continue };
+        let Some((_, list)) = KINDS.iter().find(|k| k.0 == kind && s == sid) else { continue };
         let mut it = r.item;
         if kind == "agent" && !st(&it, "address").is_empty() {
             it["live"] = live.get(st(&it, "address")).cloned().unwrap_or(Value::Null);

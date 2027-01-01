@@ -593,6 +593,7 @@ impl Daemon {
             }
         }
         self.push_groups().await;
+        crate::studio::share(self, crate::studio::studios::rename_editor(&self.store, &old_addr, &new_addr)?).await;
         info!("agent {old} renamed to {new}");
         self.push_directory().await;
         self.push_aliases().await;
