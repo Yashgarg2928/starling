@@ -1043,6 +1043,8 @@ const FULL = ['central','mind','queue','studio']; // screens that take the space
 // ============ render ============
 function render(){
   if (!S) return;
+  // A chat link on a wide screen: the chat goes in a pane, and a screen that covers the panes closes.
+  if (route.v==='thread' && wide()){ const a = route.addr; route = {v: !route.from || FULL.includes(route.from) ? 'agents' : route.from}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
   const n = needs().filter(m=>m.ask?.kind!=='report').length, u = mine().length, me = meName();
   setBadge(n + u);
   $('meBtn').innerHTML = avatar(me) + esc(title(me));
@@ -1065,7 +1067,6 @@ function render(){
   // replaces the view.
   const v = $('view');
   if (wide()){
-    if (route.v==='thread'){ const a = route.addr; route = {v: route.from||'agents'}; history.replaceState(null,'','#/'+route.v); openInPane(a); }
     document.querySelector('main').classList.toggle('split', ui.panes.length > 1);
     mountView(v, route.v);
     if (!FULL.includes(route.v)) renderPanes(); // hidden then: don't mark anything seen
@@ -3324,7 +3325,7 @@ async function loadOlder(addr){
   finally{ loadingOlder.delete(addr); }
 }
 function openThread(addr){
-  if (wide()){ openInPane(addr); render(); return; }
+  if (wide()){ openInPane(addr); FULL.includes(route.v) ? go('agents') : render(); return; }
   go('thread', addr);
 }
 
