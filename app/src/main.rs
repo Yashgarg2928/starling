@@ -17,6 +17,7 @@ mod service;
 mod work;
 mod sign;
 mod studio;
+mod stall;
 mod store;
 
 use std::path::{Path, PathBuf};

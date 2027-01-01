@@ -171,8 +171,9 @@ impl Store {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
-    pub(crate) fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.conn.lock().expect("store mutex poisoned")
+    #[track_caller]
+    pub(crate) fn c(&self) -> crate::stall::Held<'_> {
+        crate::stall::hold(&self.conn, std::panic::Location::caller())
     }
 
     // ---------- settings ----------

@@ -169,6 +169,7 @@ impl Daemon {
         info!("device {} id {}", d.name, endpoint.id());
 
         // Background loops.
+        crate::stall::watch();
         tokio::spawn(d.clone().outbox_loop());
         tokio::spawn(d.clone().directory_loop());
         tokio::spawn(d.clone().sync_loop());
