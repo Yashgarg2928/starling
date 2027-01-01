@@ -238,45 +238,61 @@ fn long_scan(path: &Path) -> (Vec<Step>, HashMap<String, FileTouch>) {
 }
 
 /// Subagents of this session: `<session>/subagents/agent-*.meta.json` (+ their own transcripts).
+/// A long-lived chat can have thousands, so go newest first and open only the ones shown.
 fn subagents(transcript: &Path, started: &HashMap<String, i64>) -> Vec<Sub> {
+    const SHOWN: usize = 15;
+    const RUNNING: i64 = 10 * 60_000;
     let dir = transcript.with_extension("").join("subagents");
     let Ok(rd) = std::fs::read_dir(&dir) else { return vec![] };
-    let mut out = Vec::new();
+    let mut found: Vec<(i64, PathBuf, PathBuf)> = Vec::new();
     for e in rd.flatten() {
         let p = e.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !name.ends_with(".meta.json") {
-            continue;
+        let Some(base) = name.strip_suffix(".meta.json") else { continue };
+        let log = dir.join(format!("{base}.jsonl"));
+        found.push((mtime_ms(&log).max(mtime_ms(&p)), p, log));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    let now = now_ms();
+    let mut out: Vec<(Sub, PathBuf)> = Vec::new();
+    for (i, (t, p, log)) in found.into_iter().enumerate() {
+        // Running ones go first in the list, and those all changed recently.
+        // (300: a chat idle for days may have thousands of finished ones and nothing to show.)
+        if (out.len() >= SHOWN || i >= 300) && now - t >= RUNNING {
+            break;
         }
         let Ok(meta) = std::fs::read_to_string(&p).map(|s| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null)) else { continue };
-        let log = dir.join(name.replace(".meta.json", ".jsonl"));
-        let t = mtime_ms(&log).max(mtime_ms(&p));
         let finished = meta["finished"].as_bool().unwrap_or(false);
         let tool_id = meta["toolUseId"].as_str().unwrap_or("");
         let t = started.get(tool_id).copied().map(|s| s.max(t)).unwrap_or(t);
-        // Its latest step, from the end of its own transcript.
-        let mut sp = Parser::default();
-        for line in tail_lines(&log, 60_000) {
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                sp.line(&v);
-            }
-        }
-        let last = sp.events.iter().rev().find(|e| e.kind != "think" && !e.text.contains("Handback")).map(|e| e.text.clone()).unwrap_or_default();
         // Old finished ones are history, not current work.
-        if finished && now_ms() - t > 24 * 3600_000 {
+        if finished && now - t > 24 * 3600_000 {
             continue;
         }
-        out.push(Sub {
+        let sub = Sub {
             description: clean(meta["description"].as_str().unwrap_or("Subagent"), 160),
             kind: meta["agentType"].as_str().unwrap_or("").to_string(),
-            running: !finished && now_ms() - t < 10 * 60_000,
+            running: !finished && now - t < RUNNING,
             t,
-            last,
-        });
+            last: String::new(),
+        };
+        out.push((sub, log));
     }
-    out.sort_by(|a, b| b.running.cmp(&a.running).then(b.t.cmp(&a.t)));
-    out.truncate(15);
-    out
+    out.sort_by(|(a, _), (b, _)| b.running.cmp(&a.running).then(b.t.cmp(&a.t)));
+    out.truncate(SHOWN);
+    out.into_iter()
+        .map(|(mut sub, log)| {
+            // Its latest step, from the end of its own transcript.
+            let mut sp = Parser::default();
+            for line in tail_lines(&log, 60_000) {
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    sp.line(&v);
+                }
+            }
+            sub.last = sp.events.iter().rev().find(|e| e.kind != "think" && !e.text.contains("Handback")).map(|e| e.text.clone()).unwrap_or_default();
+            sub
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -629,6 +645,31 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_subagents_show_the_running_and_newest() {
+        let root = std::env::temp_dir().join(format!("starling-subs-{}-{}", std::process::id(), now_ms()));
+        let dir = root.join("s/subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..40u64 {
+            // 0 is the newest; every file is older than "running" except 0 to 2.
+            let age = if i < 3 { i * 60 } else { 3600 + i * 60 };
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            let finished = i != 1;
+            let log = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"step {i}"}}]}}}}"#);
+            for (f, t) in [(format!("agent-{i}.meta.json"), format!(r#"{{"description":"d{i}","finished":{finished}}}"#)), (format!("agent-{i}.jsonl"), log + "\n")] {
+                std::fs::write(dir.join(&f), t).unwrap();
+                std::fs::File::options().write(true).open(dir.join(&f)).unwrap().set_modified(at).unwrap();
+            }
+        }
+        let subs = subagents(&root.join("s.jsonl"), &HashMap::new());
+        let names: Vec<_> = subs.iter().map(|s| s.description.as_str()).collect();
+        assert_eq!(names.len(), 15);
+        assert_eq!(names[..4], ["d1", "d0", "d2", "d3"]);
+        assert!(subs[0].running && !subs[1].running);
+        assert_eq!(subs[14].last, "step 14");
+    }
+
 
     #[test]
     fn timestamps() {
