@@ -173,6 +173,15 @@ impl Store {
             conn.execute("UPDATE messages SET updated_at=created_at", [])?;
         }
         conn.execute_batch("CREATE INDEX IF NOT EXISTS messages_upd ON messages(updated_at);")?;
+        // Everyone waits while one caller reads, so the frequent lists must not read every message.
+        // The ones on a LIKE are used by queries with exactly that text in them.
+        conn.execute_batch(
+            r#"CREATE INDEX IF NOT EXISTS messages_at ON messages(created_at);
+            CREATE INDEX IF NOT EXISTS messages_unread ON messages(created_at) WHERE read=0;
+            CREATE INDEX IF NOT EXISTS messages_asks ON messages(created_at) WHERE env LIKE '%"ask":{%';
+            CREATE INDEX IF NOT EXISTS messages_answers ON messages(created_at) WHERE env LIKE '%"answer":{%';
+            CREATE INDEX IF NOT EXISTS messages_needs ON messages(created_at) WHERE env LIKE '%"needs_you":true%';"#,
+        )?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -940,6 +949,8 @@ impl Store {
     fn query_msgs(&self, clause: &str, p: impl rusqlite::Params, limit: usize) -> Result<Vec<StoredMsg>> {
         let c = self.c();
         let sql = format!("SELECT env,direction,read,delivered,error,updated_at,resolved FROM messages {clause} LIMIT {limit}");
+        #[cfg(test)]
+        PLAN.set(c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?.raw_query().next()?.expect("a plan").get(3)?);
         let mut st = c.prepare(&sql)?;
         let rows = st.query_map(p, |r| {
             Ok((
@@ -1047,6 +1058,12 @@ fn env_signer(keys: &[crate::sign::SignKey], e: &Envelope) -> Option<String> {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How the last query_msgs on this thread was going to find its rows.
+    static PLAN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1055,6 +1072,29 @@ mod tests {
             v: 1, id: id.into(), from: from.into(), to: to.into(), body: body.into(), attachments: vec![],
             reply_to: reply_to.map(Into::into), hops: 0, trust: "agent".into(), created_at: at, auto: false, end: false, needs_you: false, sig: None, fwd: None, via: None, ask: None, answer: None,
         }
+    }
+
+    #[test]
+    fn frequent_lists_dont_read_every_message() {
+        let dir = std::env::temp_dir().join(format!("starling-test-plans-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = Store::open(&dir.join("t.db")).unwrap();
+        let uses = |what: &str, index: &str| assert!(PLAN.take().contains(index), "{what} should use {index}");
+        st.recent(5).unwrap();
+        uses("recent", "messages_at");
+        st.older(9, None, 5).unwrap();
+        uses("older", "messages_at");
+        st.asks(true, None, None, 5).unwrap();
+        uses("open asks", "messages_asks");
+        st.asks(false, None, None, 5).unwrap();
+        uses("asks", "messages_asks");
+        st.ask_threads(1).unwrap();
+        uses("answers", "messages_answers");
+        st.open_needs(5).unwrap();
+        uses("open needs", "messages_needs");
+        st.human_inbox("yash", true, 5).unwrap();
+        uses("unread of a person", "messages_unread");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
